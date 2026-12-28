@@ -1,0 +1,136 @@
+# WorkshopVault
+
+[English](README.md) | [简体中文](README.zh-CN.md) | [工程交接文档 (`docs/HANDOVER.md`)](docs/HANDOVER.md)
+
+面向 Windows 的独立 Steam 创意工坊历史版本浏览、差异对比与高速下载工具。基于 `.NET 10` 单文件双模式可执行程序（`WorkshopVault.exe`），同时提供纯 WPF **Material Design 3** 深色 Tonal 桌面界面与可脚本化 CLI；核心引擎抽离并通用化自 RimArcho Steam Connector（RSC）。
+
+> [!WARNING]
+> **AI 创作警告（AI-Generated Content Notice）**
+>
+> 本项目的大部分代码与文档（包括通用化 SteamKit2 引擎重构、鉴权与会话状态机、纯 WPF Material Design 3 桌面界面、CLI、自动化测试套件及文档）由人工智能助手 **Antigravity**（Google DeepMind / Gemini 多智能体协作）在人类指导下编写与多轮独立审查完成。
+>
+> - 当前 **96 项自动化单元与本机环回测试** 均已离线通过，桌面界面已通过合成数据实拍视觉核验。
+> - **尚未在 CI 中进行真实 Steam 账号、Steam Guard 及线上创意工坊 CDN 服务器的端到端实网测试。**
+> - 使用前请自行审阅源码、核对 Release 的 SHA-256 校验值，并自行评估 Steam 账号凭据与下载产物的安全风险。
+
+## 核心特性
+
+- **全 Steam 创意工坊通用**：通过 `GetDetails` 自动识别任意游戏的 `consumer_appid` 与对应 `workshopdepot`，解除 RimWorld 专属限制，支持合集批量解析与旧版非 Depot `file_url` 物品下载（含 `If-Range`/ETag 续传与防 `https → http` 重定向降级）。
+- **高速 RSC 下载引擎**：CM 节点缓存（`DirectoryCache`）、HTTPS-only CDN 延迟评分选路（`CdnPool`）、懒加载 CDN Auth Token（`ServerAccess`）、自适应 4–24 分片并发窗口（`TransferWindow`）、匿名态单飞 LRU 缓存（`PublicCache`）、独占锁隔离的 `.partial` 断点续传（`PartialStore`）、已有目录增量 Chunk 复用，以及 SHA-1 校验与路径穿越/符号链接防护（`FileMaterializer`）。
+- **完整更新历史与严格 Manifest 钉死**：全量分页拉取 `GetChangeHistory`，内置 SHA-256 校验本地历史缓存（`%LOCALAPPDATA%\WorkshopVault\history`）、BBCode 剥离、即时搜索与 JSON 导出；下载与校验严格钉死指定 `manifest_id`，绝不静默回退到最新版。
+- **双版本差异对比（Diff）**：对比任意两个历史 Manifest 的新增 / 修改 / 删除文件清单与预计增量体积，支持路径筛选。
+- **匿名优先 + 完整 Steam 登录态**：默认匿名访问；可选手机扫码（QR）或账密 + Steam Guard（邮箱验证码 / 手机令牌 / 手机端确认），支持 Windows DPAPI（`CurrentUser`）本机加密持久化。登录态覆盖全部操作（`details` / `collection` / `history` / `compare` / `download` / `verify`），掉线后绝不静默降级为匿名。
+- **单文件双模式运行**：
+  - **Material Design 3 桌面 GUI**（无参数双击或 `--gui` / `-g`）：Windows 11 原生深色标题栏、左侧 M3 Navigation Rail、顶部胶囊搜索栏、Hero Assist Chips 摘要卡、主从分栏历史与日志阅读器、版本对比、合集批量与卡片化下载队列。
+  - **CLI 命令行**（带任意子命令）：支持 `--json` 与 `--ndjson` 机器可读输出，便于脚本自动化。
+
+## 下载使用
+
+前往 [**GitHub Releases**](https://github.com/Zhu555o/WorkshopVault/releases) 下载单文件自包含可执行程序 `WorkshopVault.exe` 及其校验文件 `WorkshopVault.exe.sha256`。
+
+## 桌面端 GUI
+
+直接双击运行 `WorkshopVault.exe`（或执行 `WorkshopVault.exe --gui`）：
+
+1. **历史版本**：粘贴任意创意工坊链接、数字 ID 或合集链接即可查询；支持搜索更新日志、拉取全部历史、阅读去除 BBCode 后的完整说明、多选批量下载、对比选中的 2 个版本以及校验本地目录。
+2. **版本对比**：选择或粘贴任意两个 Manifest ID（支持一键交换）查看新增/修改/删除文件与预计增量大小。
+3. **合集批量**：粘贴合集链接或 ID，查看全部子项，一键跳转某项的历史版本或批量下载选中项最新版。
+4. **下载队列**：独立 M3 Tonal 任务卡片实时展示阶段、进度条、下载速度与增量复用省流量；支持打开输出目录、失败重试与取消任务。
+5. **设置与许可证**：配置默认输出目录、文件夹命名模板（支持 `{id}`、`{title}`、`{manifest}`、`{date}`、`{appid}` 与 `/` 子目录，带实时预览）、并发数与安全上限、增量复用基准目录、网络代理、`.workshopvault-meta.json` 侧车开关、清理缓存及内置许可证查看器。
+
+用户配置保存于 `%LOCALAPPDATA%\WorkshopVault\settings.json`。
+
+## CLI 命令行用法
+
+> **提示（Windows `WinExe` 特性）**：为保证双击时不弹出黑框，`WorkshopVault.exe` 使用了 GUI 子系统。在 `cmd.exe` 或 PowerShell 中直接调用时，除非重定向/管道捕获输出或显式等待，否则终端会立即返回且不更新 `%ERRORLEVEL%`/`$LASTEXITCODE`：
+> - PowerShell：`WorkshopVault.exe status --json | Out-String` 或 `$p = Start-Process .\WorkshopVault.exe -ArgumentList 'verify ...' -Wait -PassThru; $p.ExitCode`
+> - `cmd.exe`：`start /wait "" WorkshopVault.exe status --json > status.json`（随后检查 `%ERRORLEVEL%`）
+
+```powershell
+# 查看状态、版本、帮助与许可证（无需联网）
+WorkshopVault.exe status
+WorkshopVault.exe status --json
+WorkshopVault.exe --version
+WorkshopVault.exe --licenses
+WorkshopVault.exe --help download
+
+# 登录 Steam（可选；公开允许匿名下载的工坊物品无需登录）
+WorkshopVault.exe login --qr --remember
+WorkshopVault.exe login --username <user> --remember
+WorkshopVault.exe logout
+
+# 查询详情、完整历史与日志检索
+WorkshopVault.exe details 2009463077
+WorkshopVault.exe history 2009463077 --all --json > history.json
+WorkshopVault.exe search 2009463077 "1.6" --from 2025-01-01
+
+# 下载最新版或指定历史 Manifest
+WorkshopVault.exe download 2009463077 --latest --out D:\Mods
+WorkshopVault.exe download 2009463077 --manifest 1234567890123456789 --template "{appid}/{id}-{title}-{manifest}" --basis D:\ExistingMod
+WorkshopVault.exe download 2009463077 --index 2 --ndjson
+
+# 版本差异对比、本地校验与合集批量下载
+WorkshopVault.exe compare 2009463077 --base 1111111111111111111 --target 2222222222222222222 --max-paths 200
+WorkshopVault.exe verify 2009463077 --manifest 2222222222222222222 --dir D:\Mods\2009463077-2222222222222222222 --check-extra
+WorkshopVault.exe collection https://steamcommunity.com/sharedfiles/filedetails/?id=123456789 --download --out D:\Collection
+```
+
+### 全局参数
+
+`--json`、`--ndjson`、`--account`、`--anonymous`、`--proxy <url>`、`--data-dir <dir>`、`--max-gb <n>`。
+
+### 退出码
+
+| 退出码 | 含义 |
+| ---: | --- |
+| `0` | 成功 |
+| `1` | 未预期错误 |
+| `2` | 参数或用法错误 |
+| `3` | 需要登录、凭据过期或无权访问 |
+| `4` | 物品或 Manifest 不存在 / 已被清理 |
+| `5` | 校验不匹配或完整性失败 |
+| `6` | 网络错误、超时或触发限流 |
+| `130` | 已取消 |
+
+## 从源码构建、测试与打包
+
+需要 Windows x64 环境与 **.NET 10 SDK**。
+
+```powershell
+# 构建并运行全部 96 项单元测试（Core 68 + App 28）
+dotnet build WorkshopVault.sln
+dotnet test WorkshopVault.sln
+
+# 发布单文件自包含 Release 可执行文件 -> dist\WorkshopVault.exe
+dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-x64 -o dist
+```
+
+更多架构说明、并发不变量、离线打包技巧与维护交接信息请参阅 [docs/HANDOVER.md](docs/HANDOVER.md)。
+
+## 贡献者与致谢
+
+- **[Zhu555o](https://github.com/Zhu555o)** — 项目负责人、产品决策、协议选择与版本发布。
+- **Antigravity（Google DeepMind AI 助手）** — AI 联合创作者与多智能体工程协作（RSC 下载引擎抽离与通用化重构、Steam 鉴权与会话状态机、纯 WPF Material Design 3 界面重绘、CLI 实现、96 项测试套件、多轮独立代码与视觉审查及文档编写）。
+- **上游与第三方致谢**：
+  - **Touman Lin** — 原 [RimArcho](https://github.com/ToumanLin/RimArcho/tree/master/connector) Steam Connector（`connector/`，MIT 许可证），原声明完整保留于 [`notices/rimarcho-mit.txt`](notices/rimarcho-mit.txt)。
+  - **SteamKit2 贡献者** — [SteamKit2 3.5.0](https://github.com/SteamRE/SteamKit)（GNU LGPL 2.1）。
+  - **QRCoder**、**protobuf-net**、**ZstdSharp.Port** 及 **.NET / WPF** 社区贡献者。
+
+## 许可证与 LGPL 2.1 重链接说明
+
+WorkshopVault 采用 **MIT + No Capture License（`MITNC-1.1`）**（`SPDX-License-Identifier: LicenseRef-MITNC-1.1`，全文见 [`LICENSE`](LICENSE)）。该协议属于源码可用协议（非 OSI 开源许可证）：向除 `LICENSE` 第 2 节定义的 Excluded Party 以外的所有人授予类 MIT 许可，并保留文本与数据挖掘权利（含欧盟指令 2019/790 第 4(3) 条）。
+
+派生自 [RimArcho](https://github.com/ToumanLin/RimArcho/tree/master/connector)（`connector/`）的部分继续保留原 **MIT 许可证** 与版权声明（`Copyright (c) 2026 Touman Lin`），详见 [`notices/rimarcho-mit.txt`](notices/rimarcho-mit.txt)。全部内置许可与第三方声明见 [`notices/sources.txt`](notices/sources.txt)（或运行 `WorkshopVault.exe --licenses` 查看）。
+
+**SteamKit2 3.5.0** 采用 **GNU LGPL 2.1** 协议，在 `src/WorkshopVault.Core/WorkshopVault.Core.csproj` 中作为未修改的 NuGet 依赖引用。根据 LGPL 2.1，你可以自行将 WorkshopVault 重新构建或重链接到修改版/替代版 SteamKit2：
+
+1. 编译适配 `net10.0` 且兼容公开 API 的替代 `SteamKit2` 程序集。
+2. 在 `src/WorkshopVault.Core/WorkshopVault.Core.csproj` 中，将 `<PackageReference Include="SteamKit2" Version="3.5.0" />` 替换为 `<Reference Include="SteamKit2"><HintPath>path\to\SteamKit2.dll</HintPath></Reference>`（或指向包含替代版本的本地 NuGet 源）。
+3. 重新构建与发布：
+   ```powershell
+   dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-x64 -o dist
+   ```
+   或者以非单文件框架依赖方式构建：
+   ```powershell
+   dotnet build src/WorkshopVault.App/WorkshopVault.App.csproj -c Release
+   ```

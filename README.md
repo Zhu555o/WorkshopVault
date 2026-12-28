@@ -1,34 +1,50 @@
 # WorkshopVault
 
-Steam Workshop version vault for Windows — a single dual-mode `.NET 10` executable (`WorkshopVault.exe`) that provides both a modern WPF desktop GUI and a scriptable CLI for querying Workshop metadata, browsing and searching full change histories, diffing manifests, downloading pinned historical revisions with chunk-level delta reuse, verifying local directories, and batch-processing collections.
+[English](README.md) | [简体中文](README.zh-CN.md) | [Engineering Handover (`docs/HANDOVER.md`)](docs/HANDOVER.md)
+
+A standalone Windows Steam Workshop historical version browser, manifest diff viewer, and downloader built as a single dual-mode `.NET 10` executable (`WorkshopVault.exe`) — featuring a pure-WPF **Material Design 3** dark tonal desktop GUI and a scriptable CLI. Extracted and generalized from the RimArcho Steam Connector (RSC) download engine.
+
+> [!WARNING]
+> **AI-Generated Content Notice (AI 创作警告)**
+>
+> Substantial portions of this repository — including the generalized SteamKit2 engine refactoring, authentication/session state machine, WPF Material Design 3 desktop UI, CLI, automated test suite, and documentation — were authored and reviewed with AI assistance (**Antigravity** / Gemini multi-agent swarm) under human direction.
+>
+> - All **96 automated unit/loopback tests** pass offline, and desktop layouts were verified against synthetic renders.
+> - **Live end-to-end validation against real Steam accounts, Steam Guard, and production Workshop CDN servers has not yet been performed in CI.**
+> - Please review the source code, verify release SHA-256 checksums, and use Steam account credentials and downloaded artifacts at your own discretion.
 
 ## Features
 
-- **Any Steam Workshop game** (Depot manifests + legacy UGC `file_url` downloads)
-- **Anonymous & authenticated Steam sessions**: QR code login (mobile app) and username/password + Steam Guard (email, TOTP, mobile confirmation), persisted with Windows DPAPI (`CurrentUser`)
-- **Full change history timeline**: incremental local cache (`%LOCALAPPDATA%\WorkshopVault\history`), BBCode stripping, instant search, JSON export
-- **Manifest diff**: Added / Modified / Removed summary, estimated incremental download bytes, filterable file list
-- **Pinned-manifest downloads & verification**: resume partial transfers, reuse chunks from sibling versions or a basis directory, optional `.workshopvault-meta.json` sidecar, SHA-1/SHA-256 verification
-- **Collections**: inspect child items and batch download or jump into any item's history
-- **Dual-mode single-file executable**: launches the GUI with no args (or `--gui` / `-g`); runs the CLI for any command while keeping redirected stdout/stderr clean for `--json` and `--ndjson`
+- **Universal Steam Workshop support**: Automatically resolves `consumer_appid` and workshop depots for any Steam Workshop game, supports Workshop Collections batch downloads, and supports legacy non-depot `file_url` UGC items (with `If-Range`/ETag resume and HTTPS downgrade protection).
+- **High-speed RSC download engine**: CM server cache (`DirectoryCache`), HTTPS-only CDN pool with EWMA latency scoring (`CdnPool`), lazy CDN auth tokens (`ServerAccess`), adaptive 4–24 chunk concurrency window (`TransferWindow`), anonymous single-flight LRU cache (`PublicCache`), exclusive-locked `.partial` resume (`PartialStore`), delta chunk reuse from existing local directories, and SHA-1 integrity + path-traversal/symlink safety (`FileMaterializer`).
+- **Full change history & strict manifest pinning**: Paginated `GetChangeHistory` with a local SHA-256-sealed history cache (`%LOCALAPPDATA%\WorkshopVault\history`), BBCode stripping, instant search, JSON export, and strict `manifest_id` pinning (never silently falls back to `latest`).
+- **Manifest diff**: Compare any two historical manifests with Added / Modified / Removed counts, estimated incremental download size, and filterable file paths.
+- **Anonymous & authenticated Steam sessions**: Anonymous by default; optional QR code login or username/password + Steam Guard (Email, TOTP, mobile confirmation) persisted via Windows DPAPI (`CurrentUser`). Authenticated sessions work across **all** operations (`details`, `collection`, `history`, `compare`, `download`, `verify`) and never silently downgrade to anonymous on disconnect.
+- **Dual-mode single-file executable**:
+  - **Material Design 3 Desktop GUI** (no arguments or `--gui` / `-g`): Windows 11 native dark titlebar, left M3 Navigation Rail, top search pill, Hero summary card with Assist Chips, master-detail History + Changelog Reader, Diff view, Collection batch view, and tonal Download Queue cards.
+  - **Scriptable CLI** (any command): Clean `--json` and `--ndjson` output modes for automation.
+
+## Download
+
+Grab the latest self-contained single-file `win-x64` binary from [**GitHub Releases**](https://github.com/Zhu555o/WorkshopVault/releases) (`WorkshopVault.exe` + `WorkshopVault.exe.sha256`).
 
 ## Desktop GUI
 
-Run `WorkshopVault.exe` (or `WorkshopVault.exe --gui`).
+Double-click `WorkshopVault.exe` (or run `WorkshopVault.exe --gui`):
 
-1. **历史版本时间线**: Query any item ID/URL, filter cached history, fetch full history, inspect BBCode-stripped changelogs, batch-download checked revisions, compare exactly 2 checked versions, or verify a local folder.
-2. **版本差异对比 (Diff)**: Compare any two Manifest IDs with Added/Modified/Removed badges and path filtering.
-3. **合集批量**: Load a Workshop collection URL/ID, inspect child item histories, or batch-download selected items.
-4. **下载队列**: Track phase, percentage, speed, reused-chunk savings, cancel, retry, clear completed items, and open output folders.
-5. **设置与许可证**: Configure output directory, folder template presets (with live preview), concurrency, size/file safety limits, basis folder, proxy, sidecar toggle, cache cleanup, and bundled licenses.
+1. **历史版本 (Version History)**: Paste any Workshop item URL or numeric ID, search cached history, fetch full history, read BBCode-stripped changelogs, batch-download multiple checked revisions, compare 2 checked revisions, or verify a local directory.
+2. **版本对比 (Manifest Diff)**: Pick or paste any two Manifest IDs (with one-click swap) to inspect Added / Modified / Removed files and estimated incremental bytes.
+3. **合集批量 (Collections)**: Load a Workshop collection URL/ID, jump straight into any child item's history, or batch-download selected items.
+4. **下载队列 (Download Queue)**: Monitor phase, progress bar, speed, and reused-chunk savings on individual M3 cards; open output folders, retry failed transfers, or cancel active jobs.
+5. **设置与许可证 (Settings & Licenses)**: Configure output directory, folder naming templates (`{id}`, `{title}`, `{manifest}`, `{date}`, `{appid}` + `/` subfolders) with live preview, concurrency & safety limits, delta reuse basis directory, proxy, `.workshopvault-meta.json` sidecar toggle, cache cleanup, and bundled license notices.
 
-Preferences are persisted to `%LOCALAPPDATA%\WorkshopVault\settings.json`.
+User preferences are stored in `%LOCALAPPDATA%\WorkshopVault\settings.json`.
 
 ## CLI Usage
 
-> **Note (Windows `WinExe`)**: Because `WorkshopVault.exe` uses the GUI subsystem (no console flash when double-clicked), `cmd.exe` and PowerShell return to the prompt immediately without waiting or updating `%ERRORLEVEL%`/`$LASTEXITCODE` unless stdout/stderr is redirected/piped or the process is explicitly waited on:
+> **Note (Windows `WinExe`)**: Because `WorkshopVault.exe` targets the Windows GUI subsystem (avoiding a flashing console window on double-click), `cmd.exe` and PowerShell return immediately without waiting or updating `%ERRORLEVEL%`/`$LASTEXITCODE` unless stdout/stderr is piped/redirected or explicitly waited on:
 > - PowerShell: `WorkshopVault.exe status --json | Out-String` or `$p = Start-Process .\WorkshopVault.exe -ArgumentList 'verify ...' -Wait -PassThru; $p.ExitCode`
-> - `cmd.exe`: `start /wait "" WorkshopVault.exe status --json > status.json` (then inspect `%ERRORLEVEL%`)
+> - `cmd.exe`: `start /wait "" WorkshopVault.exe status --json > status.json` (then check `%ERRORLEVEL%`)
 
 ```powershell
 # Local status, version, help, licenses (no network required)
@@ -81,13 +97,24 @@ WorkshopVault.exe collection https://steamcommunity.com/sharedfiles/filedetails/
 Requires the **.NET 10 SDK** on Windows x64.
 
 ```powershell
-# Build & test everything
+# Build & test everything (96 tests: 68 Core + 28 App)
 dotnet build WorkshopVault.sln
 dotnet test WorkshopVault.sln
 
 # Single-file self-contained Release executable -> dist\WorkshopVault.exe
 dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-x64 -o dist
 ```
+
+See [docs/HANDOVER.md](docs/HANDOVER.md) for architecture details, concurrency invariants, offline publish tips, and maintenance guidance.
+
+## Contributors & Acknowledgments
+
+- **[Zhu555o](https://github.com/Zhu555o)** — Project Lead, Product Direction, Licensing & Release Management.
+- **Antigravity (Google DeepMind AI Assistant)** — AI Co-Author & Multi-Agent Engineering Swarm (RSC engine extraction & generalization, authentication/session state machine, pure-WPF Material Design 3 UI redesign, CLI implementation, 96-test suite, multi-round independent code & visual review, documentation).
+- **Upstream & Third-Party Credits**:
+  - **Touman Lin** — Original [RimArcho](https://github.com/ToumanLin/RimArcho/tree/master/connector) Steam Connector (`connector/`, MIT License), preserved in [`notices/rimarcho-mit.txt`](notices/rimarcho-mit.txt).
+  - **SteamKit2 Contributors** — [SteamKit2 3.5.0](https://github.com/SteamRE/SteamKit) (GNU LGPL 2.1).
+  - **QRCoder**, **protobuf-net**, **ZstdSharp.Port**, and **.NET / WPF** contributors.
 
 ## Licensing & LGPL 2.1 Relinking
 
@@ -98,7 +125,7 @@ Portions derived from [RimArcho](https://github.com/ToumanLin/RimArcho/tree/mast
 **SteamKit2 3.5.0** is licensed under **GNU LGPL 2.1** and is referenced unmodified as a NuGet dependency (`src/WorkshopVault.Core/WorkshopVault.Core.csproj`). Under LGPL 2.1, you may rebuild or relink WorkshopVault against a modified or replacement SteamKit2 library:
 
 1. Build your replacement `SteamKit2` assembly (matching the `net10.0` target framework and public API surface).
-2. In `src/WorkshopVault.Core/WorkshopVault.Core.csproj`, replace `<PackageReference Include="SteamKit2" Version="3.5.0" />` with a `<Reference Include="SteamKit2"><HintPath>path\to\SteamKit2.dll</HintPath></Reference>` (or point to a local NuGet feed with your replacement package version).
+2. In `src/WorkshopVault.Core/WorkshopVault.Core.csproj`, replace `<PackageReference Include="SteamKit2" Version="3.5.0" />` with `<Reference Include="SteamKit2"><HintPath>path\to\SteamKit2.dll</HintPath></Reference>` (or point to a local NuGet feed with your replacement package version).
 3. Rebuild and publish:
    ```powershell
    dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-x64 -o dist
