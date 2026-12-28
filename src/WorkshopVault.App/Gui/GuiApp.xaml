@@ -1,0 +1,19 @@
+<Application x:Class="WorkshopVault.App.Gui.GuiApp"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:gui="clr-namespace:WorkshopVault.App.Gui"
+             ShutdownMode="OnMainWindowClose">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Theme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVis" />
+            <gui:InvertBoolToVisibilityConverter x:Key="InvBoolToVis" />
+            <gui:NonEmptyToVisibilityConverter x:Key="NonEmptyToVis" />
+            <gui:ByteArrayToImageConverter x:Key="BytesToImage" />
+            <gui:DiffKindToBrushConverter x:Key="DiffKindBrush" />
+            <gui:TaskStateToBrushConverter x:Key="TaskStateBrush" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

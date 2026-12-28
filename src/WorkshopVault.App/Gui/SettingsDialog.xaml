@@ -1,0 +1,115 @@
+<Window x:Class="WorkshopVault.App.Gui.SettingsDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="设置与许可证"
+        Width="660" Height="600"
+        ResizeMode="CanResizeWithGrip"
+        WindowStartupLocation="CenterOwner">
+    <DockPanel Margin="18">
+        <Grid DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="{Binding ValidationError}"
+                       Foreground="{StaticResource DangerBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button Content="取消" IsCancel="True" MinWidth="76" Margin="0,0,8,0" />
+                <Button Content="保存设置" Style="{StaticResource PrimaryButton}" IsDefault="True" MinWidth="92" Click="Save_Click" />
+            </StackPanel>
+        </Grid>
+
+        <TabControl>
+            <TabItem Header="常规与下载">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,12,4,0">
+                    <StackPanel>
+                        <TextBlock Text="默认输出目录" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox Grid.Column="0" Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}"
+                                     FontFamily="{StaticResource MonoFont}" Margin="0,0,8,0" />
+                            <Button Grid.Column="1" Content="浏览…" Click="BrowseOut_Click" />
+                        </Grid>
+
+                        <TextBlock Text="文件夹命名模板（支持 {id} {manifest} {date} {appid} {title} 与 / 子目录）"
+                                   Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding TemplatePresets}"
+                                  Text="{Binding FolderTemplate, UpdateSourceTrigger=PropertyChanged}"
+                                  IsEditable="True" FontFamily="{StaticResource MonoFont}" Margin="0,0,0,4" />
+                        <TextBlock FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,14">
+                            <Run Text="预览：" /><Run Text="{Binding TemplatePreview, Mode=OneWay}" FontFamily="{StaticResource MonoFont}" />
+                        </TextBlock>
+
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="14" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="14" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="并发下载数 (1-8)" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                <TextBox Text="{Binding ConcurrentDownloads, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="单次大小上限 (GB)" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                <TextBox Text="{Binding MaxDownloadGb, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="4">
+                                <TextBlock Text="单次文件数上限" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                <TextBox Text="{Binding MaxFileCount, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Text="增量复用基准目录（可选，用于从已有安装复用相同 Chunk）"
+                                   Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox Grid.Column="0" Text="{Binding BasisDirectory, UpdateSourceTrigger=PropertyChanged}"
+                                     FontFamily="{StaticResource MonoFont}" Margin="0,0,8,0" />
+                            <Button Grid.Column="1" Content="浏览…" Click="BrowseBasis_Click" />
+                        </Grid>
+
+                        <TextBlock Text="HTTP / HTTPS / SOCKS 代理（留空则使用系统代理）"
+                                   Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                        <TextBox Text="{Binding ProxyUrl, UpdateSourceTrigger=PropertyChanged}"
+                                 FontFamily="{StaticResource MonoFont}" Margin="0,0,0,14" />
+
+                        <CheckBox Content="下载后写入 .workshopvault-meta.json 元数据侧车文件"
+                                  IsChecked="{Binding WriteMetadataSidecar}" Margin="0,0,0,8" />
+                        <CheckBox Content="启动查询时自动使用本机已保存的 Steam 登录凭据"
+                                  IsChecked="{Binding AutoLoginWithSavedAccount}" Margin="0,0,0,14" />
+
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="清理历史缓存" Click="ClearCache_Click" Margin="0,0,10,0" />
+                            <TextBlock Text="{Binding CacheStatusText}" Foreground="{StaticResource TextSecondaryBrush}"
+                                       VerticalAlignment="Center" FontSize="12" />
+                        </StackPanel>
+
+                        <TextBlock Margin="0,12,0,0" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap">
+                            <Run Text="配置文件：" /><Run Text="{Binding SettingsFilePath, Mode=OneWay}" FontFamily="{StaticResource MonoFont}" />
+                        </TextBlock>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="许可证 (MITNC-1.1 / LGPL 2.1)">
+                <DockPanel Margin="0,12,0,0">
+                    <TextBlock DockPanel.Dock="Top" Text="{Binding LicensesSummary}" TextWrapping="Wrap"
+                               FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,10" />
+                    <TextBox Text="{Binding FullLicensesText, Mode=OneWay}" IsReadOnly="True"
+                             FontFamily="{StaticResource MonoFont}" FontSize="11.5"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                             VerticalContentAlignment="Top" />
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

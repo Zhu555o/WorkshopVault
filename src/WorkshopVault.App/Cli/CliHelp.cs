@@ -1,0 +1,53 @@
+namespace WorkshopVault.App.Cli;
+
+internal static class CliHelp
+{
+    public const string Main = """
+        WorkshopVault — Steam Workshop version history, diff, download & verification tool
+
+        Usage:
+          WorkshopVault                              Launch desktop GUI
+          WorkshopVault --gui | -g                   Launch desktop GUI
+          WorkshopVault <command> [options]          Run CLI command
+
+        Commands:
+          details <id-or-url...>                     Show item/collection metadata
+          history <id-or-url>                        List change history revisions
+          search  <id-or-url> <query>                Search cached full change history
+          download <id-or-url...>                    Download latest or pinned manifest revision(s)
+          compare <id-or-url> --base M --target M    Compare two manifests (Added/Modified/Removed)
+          verify  <id-or-url> --manifest M --dir D   Verify local directory against a manifest
+          collection <id-or-url>                     List (or --download) all items in a collection
+          login [--qr | --username U] [--remember]   Sign in to Steam (QR or credentials + Steam Guard)
+          logout                                     Clear saved DPAPI login and disconnect
+          status                                     Show saved login & local configuration
+
+        Global options:
+          --json                 Single JSON envelope on stdout
+          --ndjson               Streaming NDJSON events on stdout
+          --account              Force using saved Steam login
+          --anonymous            Force anonymous Steam session
+          --proxy <url>          HTTP/HTTPS/SOCKS proxy (e.g. http://127.0.0.1:7890)
+          --data-dir <dir>       Override cache/history/credential directory
+          --max-gb <n>           Override safety limit per download (default 64)
+          --licenses             Print MITNC-1.1, upstream MIT, and LGPL 2.1 notices
+          --version              Print version
+          --help                 Show help (try: WorkshopVault --help download)
+
+        Exit codes:
+          0 ok | 1 error | 2 usage | 3 auth/access | 4 not found | 5 verify mismatch | 6 network | 130 cancelled
+        """;
+
+    public static string For(string? topic) => topic?.Trim().ToLowerInvariant() switch
+    {
+        "details" or "info" => "Usage: WorkshopVault details <id-or-url...> [global options]\nAccepts numeric IDs, Workshop URLs, steam:// URIs, or ws:<id>.",
+        "history" => "Usage: WorkshopVault history <id-or-url> [--limit N] [--offset N] [--all] [--refresh]\n--all caches the entire history locally; --refresh bypasses the cache TTL.",
+        "search" => "Usage: WorkshopVault search <id-or-url> <query> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--limit N] [--offset N] [--refresh]",
+        "download" or "dl" => "Usage: WorkshopVault download <id-or-url...> [--manifest <id> | --index <n> | --latest] [--out <dir>] [--template <tpl>] [--basis <dir>] [--no-sidecar] [--appid <id>]\nTemplate tokens: {id}, {title}, {manifest}, {date}, {appid} (supports '/' subfolders).",
+        "compare" or "diff" => "Usage: WorkshopVault compare <id-or-url> --base <manifest> --target <manifest> [--max-paths N] [--appid <id>]",
+        "verify" => "Usage: WorkshopVault verify <id-or-url> --manifest <id> --dir <path> [--check-extra] [--appid <id>]",
+        "collection" => "Usage: WorkshopVault collection <id-or-url> [--download --out <dir> --template <tpl> --basis <dir> --no-sidecar --appid <id>]",
+        "login" => "Usage: WorkshopVault login [--qr | --username <user>] [--remember]\n--remember saves the Steam refresh token protected by Windows DPAPI (CurrentUser).",
+        _ => Main
+    };
+}

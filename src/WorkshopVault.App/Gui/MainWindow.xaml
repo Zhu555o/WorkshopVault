@@ -1,0 +1,426 @@
+<Window x:Class="WorkshopVault.App.Gui.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="WorkshopVault — Steam 创意工坊版本库"
+        Width="1220" Height="820"
+        MinWidth="960" MinHeight="640"
+        WindowStartupLocation="CenterScreen">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Top Bar -->
+        <Border Grid.Row="0" Background="{StaticResource BgSurfaceBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1"
+                Padding="16,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+                    <Border Width="28" Height="28" CornerRadius="6" Background="{StaticResource AccentBrush}" Margin="0,0,10,0">
+                        <TextBlock Text="W" FontWeight="Bold" FontSize="15" Foreground="White"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="WorkshopVault" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <TextBox Grid.Column="1"
+                         Text="{Binding QueryInput, UpdateSourceTrigger=PropertyChanged}"
+                         FontFamily="{StaticResource MonoFont}"
+                         FontSize="12.5"
+                         KeyDown="QueryBox_KeyDown"
+                         ToolTip="粘贴 Steam 创意工坊物品/合集 URL、数字 ID、steam:// 或 ws:&lt;id&gt;"
+                         Margin="0,0,10,0" />
+
+                <Button Grid.Column="2" Content="查询" Style="{StaticResource PrimaryButton}"
+                        Command="{Binding QueryCommand}" MinWidth="82" Margin="0,0,14,0" />
+
+                <Border Grid.Column="3" Style="{StaticResource BadgeBorder}" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Width="8" Height="8" Margin="0,0,7,0">
+                            <Ellipse.Style>
+                                <Style TargetType="Ellipse">
+                                    <Setter Property="Fill" Value="{StaticResource TextMutedBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsAccountLoggedIn}" Value="True">
+                                            <Setter Property="Fill" Value="{StaticResource SuccessBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Ellipse.Style>
+                        </Ellipse>
+                        <TextBlock Text="{Binding AuthBadgeText}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                    </StackPanel>
+                </Border>
+
+                <Button Grid.Column="4" Content="{Binding AuthActionText}"
+                        Command="{Binding AuthActionCommand}" Margin="0,0,8,0" MinWidth="64" />
+
+                <Button Grid.Column="5" Content="设置" Command="{Binding OpenSettingsCommand}" MinWidth="64" />
+            </Grid>
+        </Border>
+
+        <!-- Item Summary Card -->
+        <Border Grid.Row="1" Style="{StaticResource CardBorder}" Margin="16,12,16,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="{Binding ItemTitle}" FontSize="17" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" Margin="0,0,0,6" />
+                    <WrapPanel Orientation="Horizontal">
+                        <TextBlock Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,18,2">
+                            <Run Text="AppID " /><Run Text="{Binding ItemAppIdText, Mode=OneWay}" Foreground="{StaticResource TextPrimaryBrush}" FontFamily="{StaticResource MonoFont}" />
+                        </TextBlock>
+                        <TextBlock Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,18,2">
+                            <Run Text="Item ID " /><Run Text="{Binding ItemIdText, Mode=OneWay}" Foreground="{StaticResource TextPrimaryBrush}" FontFamily="{StaticResource MonoFont}" />
+                        </TextBlock>
+                        <TextBlock Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,18,2">
+                            <Run Text="最新 Manifest " /><Run Text="{Binding ItemManifestText, Mode=OneWay}" Foreground="{StaticResource TextPrimaryBrush}" FontFamily="{StaticResource MonoFont}" />
+                        </TextBlock>
+                        <TextBlock Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,18,2">
+                            <Run Text="大小 " /><Run Text="{Binding ItemSizeText, Mode=OneWay}" Foreground="{StaticResource TextPrimaryBrush}" />
+                        </TextBlock>
+                        <TextBlock Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,18,2">
+                            <Run Text="更新 " /><Run Text="{Binding ItemUpdatedText, Mode=OneWay}" Foreground="{StaticResource TextPrimaryBrush}" />
+                        </TextBlock>
+                        <TextBlock Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,18,2">
+                            <Run Text="可见性 " /><Run Text="{Binding ItemVisibilityText, Mode=OneWay}" Foreground="{StaticResource TextPrimaryBrush}" />
+                        </TextBlock>
+                    </WrapPanel>
+                    <TextBlock Text="{Binding ItemHintText}" FontSize="12" Foreground="{StaticResource TextMutedBrush}"
+                               Margin="0,4,0,0" Visibility="{Binding ItemHintText, Converter={StaticResource NonEmptyToVis}}" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                    <Button Content="复制 ID" Style="{StaticResource CompactButton}" Command="{Binding CopyItemIdCommand}" Margin="0,0,6,0" />
+                    <Button Content="复制 Manifest" Style="{StaticResource CompactButton}" Command="{Binding CopyManifestCommand}" Margin="0,0,6,0" />
+                    <Button Content="打开工坊网页" Style="{StaticResource CompactButton}" Command="{Binding OpenItemUrlCommand}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Main Workspace Tabs -->
+        <TabControl Grid.Row="2" SelectedIndex="{Binding SelectedTabIndex}" Margin="16,0,16,8">
+            <!-- Tab 1: History Timeline -->
+            <TabItem Header="历史版本时间线">
+                <Grid Margin="0,10,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" MinHeight="180" />
+                        <RowDefinition Height="6" />
+                        <RowDefinition Height="140" MinHeight="90" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Search & History Toolbar -->
+                    <Grid Grid.Row="0" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="280" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBox Grid.Column="0"
+                                 Text="{Binding HistorySearchText, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="按更新说明、Manifest ID、日期或 #序号即时筛选" />
+
+                        <TextBlock Grid.Column="1" Text="{Binding HistorySummaryText}"
+                                   Foreground="{StaticResource TextSecondaryBrush}" FontSize="12"
+                                   VerticalAlignment="Center" Margin="12,0" />
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal">
+                            <Button Content="全选" Style="{StaticResource CompactButton}" Command="{Binding SelectAllRevisionsCommand}" Margin="0,0,6,0" />
+                            <Button Content="清空勾选" Style="{StaticResource CompactButton}" Command="{Binding ClearRevisionSelectionCommand}" Margin="0,0,10,0" />
+                            <Button Content="拉取全部历史" Command="{Binding FetchAllHistoryCommand}" Margin="0,0,6,0" />
+                            <Button Content="强制刷新" Command="{Binding RefreshHistoryCommand}" Margin="0,0,6,0" />
+                            <Button Content="导出 JSON" Command="{Binding ExportHistoryCommand}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Virtualized History DataGrid -->
+                    <DataGrid Grid.Row="1"
+                              ItemsSource="{Binding Revisions}"
+                              SelectedItem="{Binding SelectedRevision}"
+                              SelectionMode="Single">
+                        <DataGrid.Columns>
+                            <DataGridCheckBoxColumn Header="选" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="42" />
+                            <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="56" IsReadOnly="True" />
+                            <DataGridTextColumn Header="更新时间" Binding="{Binding DateText}" Width="140" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Manifest ID" Binding="{Binding ManifestText}" Width="185" IsReadOnly="True">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="标记" Binding="{Binding TagText}" Width="58" IsReadOnly="True" />
+                            <DataGridTextColumn Header="更新说明摘要" Binding="{Binding Summary}" Width="*" IsReadOnly="True" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <GridSplitter Grid.Row="2" Height="6" HorizontalAlignment="Stretch" Background="Transparent" />
+
+                    <!-- Changelog Preview -->
+                    <Border Grid.Row="3" Background="{StaticResource BgSurfaceBrush}"
+                            BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" Padding="10">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="完整更新说明（已去除 BBCode）"
+                                       FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}"
+                                       Margin="0,0,0,6" />
+                            <TextBox Text="{Binding SelectedChangelogText, Mode=OneWay}"
+                                     IsReadOnly="True" TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto"
+                                     Background="{StaticResource BgInputBrush}" BorderThickness="0"
+                                     Padding="8" FontSize="12.5" VerticalContentAlignment="Top" />
+                        </DockPanel>
+                    </Border>
+
+                    <!-- Action Bar + Output Folder Picker -->
+                    <Grid Grid.Row="4" Margin="0,10,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Column="0" Text="输出目录" Foreground="{StaticResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <TextBox Grid.Column="1" Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}"
+                                 FontFamily="{StaticResource MonoFont}" FontSize="12" Margin="0,0,6,0" />
+                        <Button Grid.Column="2" Content="选择目录…" Command="{Binding BrowseOutputDirCommand}" Margin="0,0,12,0" />
+
+                        <StackPanel Grid.Column="3" Orientation="Horizontal">
+                            <Button Content="校验本地目录" Command="{Binding VerifyLocalDirCommand}" Margin="0,0,8,0" />
+                            <Button Content="对比选中的 2 个版本" Command="{Binding CompareSelectedRevisionsCommand}" Margin="0,0,8,0" />
+                            <Button Content="下载选中版本 (支持批量)" Style="{StaticResource PrimaryButton}"
+                                    Command="{Binding DownloadSelectedRevisionsCommand}" />
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 2: Manifest Diff -->
+            <TabItem Header="版本差异对比 (Diff)">
+                <Grid Margin="0,10,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Border Grid.Row="0" Style="{StaticResource CardBorder}" Padding="12" Margin="0,0,0,8">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock Grid.Column="0" Text="Base Manifest" VerticalAlignment="Center"
+                                       Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" />
+                            <TextBox Grid.Column="1" Text="{Binding DiffBaseManifest, UpdateSourceTrigger=PropertyChanged}"
+                                     FontFamily="{StaticResource MonoFont}" Margin="0,0,14,0" />
+
+                            <TextBlock Grid.Column="2" Text="Target Manifest" VerticalAlignment="Center"
+                                       Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" />
+                            <TextBox Grid.Column="3" Text="{Binding DiffTargetManifest, UpdateSourceTrigger=PropertyChanged}"
+                                     FontFamily="{StaticResource MonoFont}" Margin="0,0,14,0" />
+
+                            <Button Grid.Column="4" Content="开始对比" Style="{StaticResource PrimaryButton}"
+                                    Command="{Binding RunDiffCommand}" MinWidth="96" />
+                        </Grid>
+                    </Border>
+
+                    <Grid Grid.Row="1" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="260" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="{Binding DiffSummaryText}" FontSize="12.5"
+                                   Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBox Grid.Column="1" Text="{Binding DiffFilterText, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="按路径或变更类型（新增/修改/删除）筛选" />
+                    </Grid>
+
+                    <DataGrid Grid.Row="2" ItemsSource="{Binding DiffRows}">
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn Header="变更" Width="80">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding KindBadge}" FontWeight="SemiBold"
+                                                   Foreground="{Binding Kind, Converter={StaticResource DiffKindBrush}}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="文件路径" Binding="{Binding RelativePath}" Width="*" IsReadOnly="True">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 3: Collection Batch -->
+            <TabItem Header="合集批量">
+                <Grid Margin="0,10,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="{Binding CollectionSummaryText}"
+                                   Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal">
+                            <Button Content="读取顶部合集 ID" Command="{Binding LoadCollectionCommand}" Margin="0,0,6,0" />
+                            <Button Content="全选" Style="{StaticResource CompactButton}" Command="{Binding SelectAllCollectionCommand}" Margin="0,0,6,0" />
+                            <Button Content="取消全选" Style="{StaticResource CompactButton}" Command="{Binding UnselectAllCollectionCommand}" Margin="0,0,10,0" />
+                            <Button Content="批量下载选中项" Style="{StaticResource PrimaryButton}" Command="{Binding EnqueueCollectionSelectedCommand}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <DataGrid Grid.Row="1" ItemsSource="{Binding CollectionItems}">
+                        <DataGrid.Columns>
+                            <DataGridCheckBoxColumn Header="选" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="42" />
+                            <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="48" IsReadOnly="True" />
+                            <DataGridTextColumn Header="名称" Binding="{Binding Title}" Width="*" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Item ID" Binding="{Binding ItemId}" Width="125" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Manifest ID" Binding="{Binding ManifestText}" Width="175" IsReadOnly="True" />
+                            <DataGridTextColumn Header="大小" Binding="{Binding SizeText}" Width="90" IsReadOnly="True" />
+                            <DataGridTextColumn Header="更新" Binding="{Binding UpdatedText}" Width="100" IsReadOnly="True" />
+                            <DataGridTemplateColumn Header="操作" Width="120">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Button Content="查看该项历史" Style="{StaticResource CompactButton}"
+                                                Command="{Binding DataContext.InspectCollectionItemCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 4: Download Queue -->
+            <TabItem Header="下载队列">
+                <Grid Margin="0,10,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="{Binding ActiveDownloadText}"
+                                   Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal">
+                            <Button Content="打开输出目录" Command="{Binding OpenOutputRootCommand}" Margin="0,0,8,0" />
+                            <Button Content="清理已完成/失败" Command="{Binding ClearCompletedDownloadsCommand}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <DataGrid Grid.Row="1" ItemsSource="{Binding DownloadQueue}" RowHeight="48">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="物品" Binding="{Binding Title}" Width="*" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Manifest" Binding="{Binding ManifestText}" Width="155" IsReadOnly="True" />
+                            <DataGridTemplateColumn Header="状态" Width="96">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding StateText}" FontWeight="SemiBold"
+                                                   Foreground="{Binding State, Converter={StaticResource TaskStateBrush}}"
+                                                   ToolTip="{Binding ErrorMessage}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="进度" Width="170">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <ProgressBar Minimum="0" Maximum="100" Value="{Binding Percent, Mode=OneWay}" Height="7" />
+                                            <TextBlock Text="{Binding SizeText}" FontSize="11"
+                                                       Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="速度" Binding="{Binding SpeedText}" Width="96" IsReadOnly="True" />
+                            <DataGridTextColumn Header="增量复用" Binding="{Binding ReusedText}" Width="125" IsReadOnly="True" />
+                            <DataGridTemplateColumn Header="操作" Width="210">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Content="取消" Style="{StaticResource CompactButton}" Margin="0,0,4,0"
+                                                    IsEnabled="{Binding CanCancel}"
+                                                    Command="{Binding DataContext.CancelDownloadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}" />
+                                            <Button Content="重试" Style="{StaticResource CompactButton}" Margin="0,0,4,0"
+                                                    IsEnabled="{Binding CanRetry}"
+                                                    Command="{Binding DataContext.RetryDownloadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}" />
+                                            <Button Content="打开文件夹" Style="{StaticResource CompactButton}"
+                                                    IsEnabled="{Binding CanOpenFolder}"
+                                                    Command="{Binding DataContext.OpenDownloadFolderCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <!-- Status Bar -->
+        <Border Grid.Row="3" Background="{StaticResource BgSurfaceBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,1,0,0"
+                Padding="16,7">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="{Binding StatusMessage}" FontSize="12"
+                           Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding ActiveDownloadText}" FontSize="12"
+                           Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="16,0" />
+                <Button Grid.Column="2" Content="缓存目录" Style="{StaticResource CompactButton}"
+                        Command="{Binding OpenDataDirCommand}" Margin="0,0,6,0" />
+                <Button Grid.Column="3" Content="输出目录" Style="{StaticResource CompactButton}"
+                        Command="{Binding OpenOutputRootCommand}" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

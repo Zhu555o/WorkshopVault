@@ -1,0 +1,74 @@
+<Window x:Class="WorkshopVault.App.Gui.LoginDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="登录 Steam 账号"
+        Width="480" Height="500"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Closed="Window_Closed">
+    <DockPanel Margin="18">
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <CheckBox Content="记住登录（Windows DPAPI 加密保存）"
+                      IsChecked="{Binding Remember}" VerticalAlignment="Center" Margin="0,0,24,0" />
+            <Button Content="关闭" IsCancel="True" MinWidth="76" Click="Close_Click" />
+        </StackPanel>
+
+        <TabControl>
+            <!-- Tab 1: QR Code Login -->
+            <TabItem Header="Steam 手机扫码登录">
+                <StackPanel HorizontalAlignment="Center" Margin="0,18,0,0" Width="380">
+                    <Border Width="228" Height="228" Background="White" CornerRadius="10"
+                            HorizontalAlignment="Center" Padding="10" Margin="0,0,0,14">
+                        <Grid>
+                            <Image Source="{Binding QrPngBytes, Converter={StaticResource BytesToImage}}"
+                                   Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                            <TextBlock Text="暂无二维码" Foreground="#555" FontSize="13"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Visibility="{Binding QrPngBytes, Converter={StaticResource InvBoolToVis}}" />
+                        </Grid>
+                    </Border>
+
+                    <TextBlock Text="{Binding QrStatusText}" TextWrapping="Wrap" TextAlignment="Center"
+                               Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,14" />
+
+                    <Button Content="生成 / 刷新二维码" Style="{StaticResource PrimaryButton}"
+                            Width="160" HorizontalAlignment="Center" Click="StartQr_Click" />
+                </StackPanel>
+            </TabItem>
+
+            <!-- Tab 2: Credentials + Steam Guard -->
+            <TabItem Header="账号密码 + Steam Guard">
+                <StackPanel Margin="6,18,6,0">
+                    <TextBlock Text="Steam 用户名" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,12" />
+
+                    <TextBlock Text="密码" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                    <PasswordBox x:Name="PasswordInput" Margin="0,0,0,14" />
+
+                    <Button Content="登录" Style="{StaticResource PrimaryButton}"
+                            HorizontalAlignment="Left" MinWidth="100" Click="StartCredentials_Click" Margin="0,0,0,14" />
+
+                    <TextBlock Text="{Binding CredStatusText}" TextWrapping="Wrap"
+                               Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,12" />
+
+                    <Border Style="{StaticResource CardBorder}" Padding="12"
+                            Visibility="{Binding NeedsGuardCode, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Text="{Binding GuardPromptText}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Text="{Binding GuardCodeInput, UpdateSourceTrigger=PropertyChanged}"
+                                         FontFamily="{StaticResource MonoFont}" Margin="0,0,8,0" />
+                                <Button Grid.Column="1" Content="提交验证码" Style="{StaticResource PrimaryButton}"
+                                        Click="SubmitGuard_Click" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

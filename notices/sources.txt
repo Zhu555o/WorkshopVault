@@ -1,0 +1,28 @@
+WorkshopVault, MIT + No Capture License (MITNC-1.1; SPDX: LicenseRef-MITNC-1.1).
+Copyright (c) 2026 Zhu555o.
+Source-available license (not OSI Open Source); see LICENSE.
+Upstream license text (v1.1): https://github.com/the-shop/mitnc/blob/8dea197056e82416279401cd7223d6ff8ad0f198/LICENSE
+
+RimArcho connector/ (upstream portions, MIT License):
+Copyright (c) 2026 Touman Lin.
+https://github.com/ToumanLin/RimArcho/tree/master/connector
+The original MIT copyright and permission notice for portions derived from
+RimArcho is preserved in notices/rimarcho-mit.txt.
+
+SteamKit2 3.5.0 (unmodified; GNU LGPL 2.1):
+https://github.com/SteamRE/SteamKit/tree/49387aec55c24104946af7a7b160148358e538b4
+WorkshopVault references SteamKit2 3.5.0 unmodified as a NuGet dependency.
+To relink or rebuild WorkshopVault against a replacement SteamKit2 library,
+see the project files and build/publish commands in README.md ("LGPL 2.1 relinking").
+
+protobuf-net and protobuf-net.Core 3.4.30, Marc Gravell (Apache 2.0):
+https://github.com/protobuf-net/protobuf-net/tree/f24c4c97bb146d763425a04b6b8dd7fd89219ef3
+ZstdSharp.Port 0.8.8 (MIT):
+https://github.com/oleg-st/ZstdSharp/tree/2cd0c019693bc786a5fe5c3be94e107b24e7267e
+System.IO.Hashing, System.Security.Cryptography.ProtectedData, .NET runtime (MIT):
+https://github.com/dotnet/runtime
+QRCoder 1.9.0 (MIT):
+https://github.com/Shane32/QRCoder/tree/9bfb5c881abce1ea64145ac14195929468c7fbdd
+Windows Desktop runtime and WPF (MIT):
+https://github.com/dotnet/wpf
+https://github.com/dotnet/winforms

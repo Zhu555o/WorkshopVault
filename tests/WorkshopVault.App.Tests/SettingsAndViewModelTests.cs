@@ -1,0 +1,243 @@
+using WorkshopVault.App.Settings;
+using WorkshopVault.App.ViewModels;
+using WorkshopVault.Core;
+using Xunit;
+
+namespace WorkshopVault.App.Tests;
+
+public sealed class SettingsAndViewModelTests
+{
+    [Fact]
+    public void SettingsStore_RoundTripsAndNormalizes()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "wv-settings-" + Guid.NewGuid().ToString("N"), "settings.json");
+        var store = new SettingsStore(path);
+        var s = new AppSettings
+        {
+            OutputDirectory = "D:\\Mods",
+            FolderTemplate = "{appid}/{id}-{manifest}",
+            ConcurrentDownloads = 99,
+            MaxDownloadGb = -5,
+            ProxyUrl = " http://127.0.0.1:7890 ",
+            WriteMetadataSidecar = false
+        };
+        store.Save(s);
+        var loaded = store.Load();
+        Assert.Equal("D:\\Mods", loaded.OutputDirectory);
+        Assert.Equal("{appid}/{id}-{manifest}", loaded.FolderTemplate);
+        Assert.Equal(AppSettings.MaxConcurrency, loaded.ConcurrentDownloads);
+        Assert.True(loaded.MaxDownloadGb > 0);
+        Assert.Equal("http://127.0.0.1:7890", loaded.ProxyUrl);
+        Assert.False(loaded.WriteMetadataSidecar);
+        Assert.Null(store.LastError);
+        Directory.Delete(Path.GetDirectoryName(path)!, true);
+    }
+
+    [Fact]
+    public void SettingsViewModel_ValidatesProxyAndPreviewsTemplate()
+    {
+        var backend = new FakeWorkshopBackend();
+        var store = new SettingsStore(Path.Combine(backend.Options.DataDirectory, "settings.json"));
+        var vm = new SettingsViewModel(store, backend, new AppSettings { OutputDirectory = "C:\\Out", FolderTemplate = "{appid}/{id}-{title}-{manifest}" });
+        Assert.Contains("294100", vm.TemplatePreview);
+        Assert.Contains("Harmony", vm.TemplatePreview);
+
+        vm.ProxyUrl = "ftp://invalid";
+        Assert.False(vm.TrySave());
+        Assert.NotNull(vm.ValidationError);
+
+        vm.ProxyUrl = "http://127.0.0.1:7890";
+        Assert.True(vm.TrySave());
+        vm.ClearHistoryCache();
+        Assert.Contains("3", vm.CacheStatusText);
+    }
+
+    [Fact]
+    public async Task MainViewModel_QueryFilterCompareAndDownloadQueue()
+    {
+        var backend = new FakeWorkshopBackend();
+        var item = FakeWorkshopBackend.MakeItem(2009463077, "Harmony", 9001);
+        backend.Items[item.PublishedFileId] = item;
+        backend.Histories[item.PublishedFileId] = new WorkshopHistoryPage(
+            item.PublishedFileId, 9001, item.TimeUpdated, 0, null, 2,
+            [
+                new WorkshopRevision(9001, new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero), 1, "[b]1.6[/b] compat", "1.6 compat", true),
+                new WorkshopRevision(8001, new DateTimeOffset(2025, 4, 1, 0, 0, 0, TimeSpan.Zero), 2, "1.5 release", "1.5 release", false)
+            ],
+            DateTimeOffset.UtcNow, false, true, false);
+        backend.Items[777] = FakeWorkshopBackend.MakeItem(777, "My Pack", 0) with { FileType = 2, Children = [2009463077] };
+        backend.Collections[777] = new CollectionDetails(
+            777, 294100, "My Pack", "", 1, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
+            WorkshopVisibility.Public, "", [2009463077], [item]);
+
+        var store = new SettingsStore(Path.Combine(backend.Options.DataDirectory, "settings.json"));
+        var ui = new FakeUiServices();
+        var vm = new MainViewModel(backend, store, new AppSettings { OutputDirectory = Path.GetTempPath() }, ui);
+
+        vm.QueryInput = "https://steamcommunity.com/sharedfiles/filedetails/?id=2009463077";
+        await vm.QueryAsync();
+        Assert.Equal("Harmony", vm.ItemTitle);
+        Assert.Equal(2, vm.Revisions.Count);
+
+        vm.HistorySearchText = "1.6";
+        Assert.Single(vm.Revisions);
+        vm.HistorySearchText = "";
+        Assert.Equal(2, vm.Revisions.Count);
+
+        vm.Revisions[0].IsSelected = true;
+        vm.Revisions[1].IsSelected = true;
+        await vm.CompareSelectedTwoAsync();
+        Assert.Equal(1, vm.SelectedTabIndex);
+        Assert.Equal(3, vm.DiffRows.Count);
+
+        vm.DiffFilterText = "新增";
+        Assert.Single(vm.DiffRows);
+
+        vm.EnqueueSelectedRevisions();
+        Assert.Equal(3, vm.SelectedTabIndex);
+        Assert.Equal(2, vm.DownloadQueue.Count);
+
+        await Task.Delay(150);
+        Assert.All(vm.DownloadQueue, t => Assert.Equal(DownloadTaskState.Completed, t.State));
+
+        vm.ClearDoneTasks();
+        Assert.Empty(vm.DownloadQueue);
+
+        // Collection batch -> inspect
+        vm.QueryInput = "777";
+        await vm.QueryAsync();
+        Assert.Equal(2, vm.SelectedTabIndex);
+        Assert.Single(vm.CollectionItems);
+    }
+
+    [Fact]
+    public async Task AsyncRelayCommand_And_MainViewModel_CatchErrorsWithoutCrashing()
+    {
+        Exception? captured = null;
+        var cmd = new AsyncRelayCommand(() => Task.FromException(new InvalidOperationException("boom")), onError: ex => captured = ex);
+        cmd.Execute(null);
+        await Task.Delay(50);
+        Assert.IsType<InvalidOperationException>(captured);
+        Assert.False(cmd.IsRunning);
+
+        var backend = new FakeWorkshopBackend();
+        var item = FakeWorkshopBackend.MakeItem(2009463077, "Harmony", 9001);
+        backend.Items[item.PublishedFileId] = item;
+        backend.Histories[item.PublishedFileId] = new WorkshopHistoryPage(
+            item.PublishedFileId, 9001, item.TimeUpdated, 0, null, 1,
+            [new WorkshopRevision(9001, DateTimeOffset.UtcNow, 1, "notes", "notes", true)],
+            DateTimeOffset.UtcNow, false, true, false);
+        backend.AuthStatus = new(true, false, "alice", 123, 1, true, "alice");
+
+        // Use a directory path as the settings file path so Save() throws UnauthorizedAccessException/IOException.
+        var badSettingsDir = Path.Combine(backend.Options.DataDirectory, "not-a-file");
+        Directory.CreateDirectory(badSettingsDir);
+        var store = new SettingsStore(badSettingsDir);
+        var ui = new FakeUiServices { NextSaveFile = badSettingsDir, NextFolder = "D:\\Out" };
+        var vm = new MainViewModel(backend, store, new AppSettings { OutputDirectory = Path.GetTempPath() }, ui);
+
+        // QueryAsync survives settings save failure.
+        vm.QueryInput = "2009463077";
+        await vm.QueryAsync();
+        Assert.Equal("Harmony", vm.ItemTitle);
+
+        // ExportHistoryJson survives File.WriteAllBytes failure (writing to a directory).
+        vm.ExportHistoryJson();
+        Assert.Contains(ui.Messages, m => m.Contains("导出历史 JSON 失败"));
+
+        // BrowseOutputDirectory survives settings save failure.
+        vm.BrowseOutputDirectory();
+        Assert.Contains(ui.Messages, m => m.Contains("保存输出目录失败"));
+
+        // SettingsViewModel.TrySave surfaces IO errors as ValidationError instead of throwing.
+        var settingsVm = new SettingsViewModel(store, backend, new AppSettings { OutputDirectory = Path.GetTempPath() });
+        Assert.False(settingsVm.TrySave());
+        Assert.NotNull(settingsVm.ValidationError);
+
+        // Format.PhaseLabel maps legacy-download.
+        Assert.Equal("下载中", WorkshopVault.App.Services.Format.PhaseLabel("legacy-download"));
+
+        Directory.Delete(badSettingsDir, true);
+        Directory.Delete(backend.Options.DataDirectory, true);
+    }
+
+    [Fact]
+    public async Task MainViewModel_CoalescesConcurrentConnects_BlocksAnonDowngrade_AndValidatesResultCode()
+    {
+        var backend = new FakeWorkshopBackend();
+        var item = FakeWorkshopBackend.MakeItem(2009463077, "Harmony", 9001);
+        backend.Items[item.PublishedFileId] = item;
+        backend.Items[99999] = FakeWorkshopBackend.MakeItem(99999, "", 0) with { ResultCode = 9 };
+        backend.Histories[item.PublishedFileId] = new WorkshopHistoryPage(
+            item.PublishedFileId, 9001, item.TimeUpdated, 0, null, 1,
+            [new WorkshopRevision(9001, DateTimeOffset.UtcNow, 1, "notes", "notes", true)],
+            DateTimeOffset.UtcNow, false, true, false);
+        backend.DownloadHandler = async (req, _, _) =>
+        {
+            await Task.Delay(30);
+            return new DownloadResult(req.PublishedFileId, 294100, 294100, 9001, "Harmony", DateTimeOffset.UtcNow, req.OutputDirectory, null, 10, 10, 0, 0, 1, 1, 10, 0, 0, 5, false);
+        };
+
+        var store = new SettingsStore(Path.Combine(backend.Options.DataDirectory, "settings.json"));
+        var ui = new FakeUiServices();
+        var vm = new MainViewModel(backend, store, new AppSettings { OutputDirectory = Path.GetTempPath(), ConcurrentDownloads = 4 }, ui);
+
+        // Two concurrent queue tasks genuinely contend on _connectGate while sharing one connect call.
+        var connectStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowConnectFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.ConnectHandler = async _ =>
+        {
+            connectStarted.TrySetResult();
+            await allowConnectFinish.Task;
+        };
+
+        var t1 = vm.EnqueueSingle(item, 9001, DateTimeOffset.UtcNow);
+        await connectStarted.Task;
+        var t2 = vm.EnqueueSingle(item, 9002, DateTimeOffset.UtcNow);
+        await Task.Delay(30); // let t2 reach _connectGate while t1 holds it
+        allowConnectFinish.SetResult();
+        await Task.Delay(250);
+        backend.ConnectHandler = null;
+        Assert.Equal(DownloadTaskState.Completed, t1.State);
+        Assert.Equal(DownloadTaskState.Completed, t2.State);
+        Assert.Equal(1, backend.ConnectAnonymousCalls);
+
+        // Non-OK ResultCode does not clobber active summary card.
+        vm.QueryInput = "2009463077";
+        await vm.QueryAsync();
+        Assert.Equal("Harmony", vm.ItemTitle);
+        vm.QueryInput = "99999";
+        await vm.QueryAsync();
+        Assert.Equal("Harmony", vm.ItemTitle);
+        Assert.Contains(ui.Messages, m => m.Contains("查询失败"));
+
+        // Lost non-anonymous session never silently downgrades to anonymous.
+        backend.AuthStatus = new(IsLoggedIn: false, IsAnonymous: false, AccountName: "alice", SteamId: 1, CellId: 1, HasSavedLogin: false, SavedAccountName: null);
+        var callsBefore = backend.ConnectAnonymousCalls;
+        vm.QueryInput = "2009463077";
+        await vm.QueryAsync();
+        Assert.Equal(callsBefore, backend.ConnectAnonymousCalls);
+        Assert.Contains(ui.Messages, m => m.Contains("匿名模式"));
+
+        // Startup saved login hitting transient NetworkError does NOT fall back to anonymous.
+        backend.AuthStatus = new(IsLoggedIn: false, IsAnonymous: true, AccountName: null, SteamId: 0, CellId: 0, HasSavedLogin: true, SavedAccountName: "alice");
+        backend.SavedLogin = true;
+        backend.SavedAccount = "alice";
+        backend.NextError = new WorkshopException(WorkshopErrorKind.NetworkError, "transient network drop");
+        await vm.QueryAsync();
+        Assert.Equal(callsBefore, backend.ConnectAnonymousCalls);
+        backend.NextError = null;
+
+        // Invalid saved ProxyUrl is cleared by Normalize(); SettingsViewModel preserves DataDirectory & RecentQueries.
+        var dirty = new AppSettings { ProxyUrl = "bad-proxy", DataDirectory = "D:\\CustomData", RecentQueries = ["2009463077"] }.Normalize();
+        Assert.Null(dirty.ProxyUrl);
+        var svm = new SettingsViewModel(store, backend, dirty);
+        svm.OutputDirectory = Path.GetTempPath();
+        Assert.True(svm.TrySave());
+        var reloaded = store.Load();
+        Assert.Equal("D:\\CustomData", reloaded.DataDirectory);
+        Assert.Equal(["2009463077"], reloaded.RecentQueries);
+
+        Directory.Delete(backend.Options.DataDirectory, true);
+    }
+}

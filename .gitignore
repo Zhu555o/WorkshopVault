@@ -1,0 +1,34 @@
+# Build output
+bin/
+obj/
+dist/
+publish/
+out/
+artifacts/
+TestResults/
+*.binlog
+
+# IDE / tooling
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.rsuser
+*.DotSettings.user
+
+# NuGet
+*.nupkg
+*.snupkg
+packages/
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Local runtime data (never commit tokens, caches, or downloads)
+*.dpapi
+*.partial
+.wv-*.partial
+settings.local.json
