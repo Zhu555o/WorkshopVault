@@ -9,6 +9,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Loaded += (_, _) => WindowChromeHelper.ApplyDarkTitleBar(this);
     }
 
     private void QueryBox_KeyDown(object sender, KeyEventArgs e)

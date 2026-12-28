@@ -127,6 +127,68 @@ public sealed class NonEmptyToVisibilityConverter : IValueConverter
         Binding.DoNothing;
 }
 
+public sealed class EmptyToVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is string s && !string.IsNullOrWhiteSpace(s) ? Visibility.Collapsed : Visibility.Visible;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class PositiveCountToVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is int n && n > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class ZeroCountToVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is int n && n > 0 ? Visibility.Collapsed : Visibility.Visible;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class IntEqualsConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (value is int i && int.TryParse(parameter?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var target))
+            return i == target;
+        return false;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (value is true && int.TryParse(parameter?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var target))
+            return target;
+        return Binding.DoNothing;
+    }
+}
+
+public sealed class TabShowsHeroConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is int i && i is 0 or 1 ? Visibility.Visible : Visibility.Collapsed;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class NonNullToVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value != null ? Visibility.Visible : Visibility.Collapsed;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
 public sealed class ByteArrayToImageConverter : IValueConverter
 {
     public object? Convert(object value, Type targetType, object parameter, CultureInfo culture)
@@ -148,9 +210,29 @@ public sealed class ByteArrayToImageConverter : IValueConverter
 
 public sealed class DiffKindToBrushConverter : IValueConverter
 {
-    private static readonly Brush Added = Freeze(Color.FromRgb(0x4A, 0xDE, 0x80));
-    private static readonly Brush Removed = Freeze(Color.FromRgb(0xF8, 0x71, 0x71));
-    private static readonly Brush Modified = Freeze(Color.FromRgb(0xFB, 0xBF, 0x24));
+    private static readonly Brush Added = Freeze(Color.FromRgb(0xC6, 0xF6, 0xD5));
+    private static readonly Brush Removed = Freeze(Color.FromRgb(0xF9, 0xDE, 0xDC));
+    private static readonly Brush Modified = Freeze(Color.FromRgb(0xFD, 0xE8, 0xB0));
+
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        (value as string) switch
+        {
+            "added" => Added,
+            "removed" => Removed,
+            _ => Modified
+        };
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+
+    private static SolidColorBrush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+}
+
+public sealed class DiffKindToContainerBrushConverter : IValueConverter
+{
+    private static readonly Brush Added = Freeze(Color.FromRgb(0x19, 0x38, 0x26));
+    private static readonly Brush Removed = Freeze(Color.FromRgb(0x52, 0x1A, 0x18));
+    private static readonly Brush Modified = Freeze(Color.FromRgb(0x3E, 0x30, 0x10));
 
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
         (value as string) switch
@@ -168,10 +250,34 @@ public sealed class DiffKindToBrushConverter : IValueConverter
 
 public sealed class TaskStateToBrushConverter : IValueConverter
 {
-    private static readonly Brush Done = Freeze(Color.FromRgb(0x4A, 0xDE, 0x80));
-    private static readonly Brush Failed = Freeze(Color.FromRgb(0xF8, 0x71, 0x71));
-    private static readonly Brush Running = Freeze(Color.FromRgb(0x60, 0xA5, 0xFA));
-    private static readonly Brush Muted = Freeze(Color.FromRgb(0x9B, 0xA4, 0xB5));
+    private static readonly Brush Done = Freeze(Color.FromRgb(0xC6, 0xF6, 0xD5));
+    private static readonly Brush Failed = Freeze(Color.FromRgb(0xF9, 0xDE, 0xDC));
+    private static readonly Brush Running = Freeze(Color.FromRgb(0xD3, 0xE3, 0xFD));
+    private static readonly Brush Muted = Freeze(Color.FromRgb(0xC4, 0xC6, 0xD0));
+
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is DownloadTaskState s
+            ? s switch
+            {
+                DownloadTaskState.Completed => Done,
+                DownloadTaskState.Failed => Failed,
+                DownloadTaskState.Running => Running,
+                _ => Muted
+            }
+            : Muted;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+
+    private static SolidColorBrush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+}
+
+public sealed class TaskStateToContainerBrushConverter : IValueConverter
+{
+    private static readonly Brush Done = Freeze(Color.FromRgb(0x19, 0x38, 0x26));
+    private static readonly Brush Failed = Freeze(Color.FromRgb(0x52, 0x1A, 0x18));
+    private static readonly Brush Running = Freeze(Color.FromRgb(0x0B, 0x43, 0x92));
+    private static readonly Brush Muted = Freeze(Color.FromRgb(0x33, 0x37, 0x42));
 
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
         value is DownloadTaskState s

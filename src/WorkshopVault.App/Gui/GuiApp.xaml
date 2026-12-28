@@ -6,14 +6,23 @@
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Icons.xaml" />
                 <ResourceDictionary Source="Theme.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <BooleanToVisibilityConverter x:Key="BoolToVis" />
             <gui:InvertBoolToVisibilityConverter x:Key="InvBoolToVis" />
             <gui:NonEmptyToVisibilityConverter x:Key="NonEmptyToVis" />
+            <gui:NonNullToVisibilityConverter x:Key="NonNullToVis" />
+            <gui:EmptyToVisibilityConverter x:Key="EmptyToVis" />
+            <gui:PositiveCountToVisibilityConverter x:Key="PositiveToVis" />
+            <gui:ZeroCountToVisibilityConverter x:Key="ZeroToVis" />
+            <gui:IntEqualsConverter x:Key="IntEquals" />
+            <gui:TabShowsHeroConverter x:Key="TabShowsHero" />
             <gui:ByteArrayToImageConverter x:Key="BytesToImage" />
             <gui:DiffKindToBrushConverter x:Key="DiffKindBrush" />
+            <gui:DiffKindToContainerBrushConverter x:Key="DiffKindContainer" />
             <gui:TaskStateToBrushConverter x:Key="TaskStateBrush" />
+            <gui:TaskStateToContainerBrushConverter x:Key="TaskStateContainer" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

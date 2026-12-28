@@ -1,73 +1,169 @@
 <Window x:Class="WorkshopVault.App.Gui.LoginDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:gui="clr-namespace:WorkshopVault.App.Gui"
         Title="登录 Steam 账号"
-        Width="480" Height="500"
+        Width="480" Height="600"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner"
+        Style="{StaticResource M3WindowStyle}"
+        gui:WindowChromeHelper.UseDarkTitleBar="True"
+        Background="#111318"
+        Foreground="#E3E2E9"
         Closed="Window_Closed">
-    <DockPanel Margin="18">
-        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <CheckBox Content="记住登录（Windows DPAPI 加密保存）"
-                      IsChecked="{Binding Remember}" VerticalAlignment="Center" Margin="0,0,24,0" />
-            <Button Content="关闭" IsCancel="True" MinWidth="76" Click="Close_Click" />
+    <DockPanel Margin="24,22,24,20">
+        <!-- Dialog Header -->
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,18">
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                <Border Width="34" Height="34" CornerRadius="11"
+                        Background="{StaticResource M3PrimaryContainerBrush}" Margin="0,0,12,0">
+                    <Path Data="{StaticResource IconKey}"
+                          Fill="{StaticResource M3OnPrimaryContainerBrush}"
+                          Width="17" Height="17" Stretch="Uniform"
+                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="登录 Steam 账号" FontSize="19" FontWeight="SemiBold"
+                               Foreground="{StaticResource M3OnSurfaceBrush}" />
+                    <TextBlock Text="直连 Steam 服务器，用于访问非公开或需要权限的工坊物品"
+                               FontSize="12" Foreground="{StaticResource M3OnSurfaceVariantBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+            </StackPanel>
+
+            <!-- M3 Segmented Button Switch -->
+            <Grid Margin="0,16,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <RadioButton x:Name="QrTabRadio" Grid.Column="0" GroupName="LoginMode"
+                             Style="{StaticResource M3SegmentLeft}" Tag="NoCheck" IsChecked="True"
+                             Checked="LoginMode_Changed">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconQr}"
+                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                              Width="15" Height="15" Stretch="Uniform" Margin="0,0,6,0" />
+                        <TextBlock Text="手机扫码登录" VerticalAlignment="Center" />
+                    </StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="CredTabRadio" Grid.Column="1" GroupName="LoginMode"
+                             Style="{StaticResource M3SegmentRight}" Tag="NoCheck"
+                             Checked="LoginMode_Changed">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconKey}"
+                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                              Width="15" Height="15" Stretch="Uniform" Margin="0,0,6,0" />
+                        <TextBlock Text="账密 + Steam Guard" VerticalAlignment="Center" />
+                    </StackPanel>
+                </RadioButton>
+            </Grid>
         </StackPanel>
 
-        <TabControl>
-            <!-- Tab 1: QR Code Login -->
-            <TabItem Header="Steam 手机扫码登录">
-                <StackPanel HorizontalAlignment="Center" Margin="0,18,0,0" Width="380">
-                    <Border Width="228" Height="228" Background="White" CornerRadius="10"
-                            HorizontalAlignment="Center" Padding="10" Margin="0,0,0,14">
-                        <Grid>
-                            <Image Source="{Binding QrPngBytes, Converter={StaticResource BytesToImage}}"
-                                   Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor" />
-                            <TextBlock Text="暂无二维码" Foreground="#555" FontSize="13"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center"
-                                       Visibility="{Binding QrPngBytes, Converter={StaticResource InvBoolToVis}}" />
-                        </Grid>
-                    </Border>
+        <!-- Bottom Action Bar -->
+        <Grid DockPanel.Dock="Bottom" Margin="0,16,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
 
-                    <TextBlock Text="{Binding QrStatusText}" TextWrapping="Wrap" TextAlignment="Center"
-                               Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,14" />
+            <CheckBox Grid.Column="0" Style="{StaticResource M3SwitchCheckBox}"
+                      IsChecked="{Binding Remember}" VerticalAlignment="Center">
+                <TextBlock Text="记住登录（DPAPI 加密）" FontSize="12.5"
+                           Foreground="{StaticResource M3OnSurfaceVariantBrush}" />
+            </CheckBox>
 
-                    <Button Content="生成 / 刷新二维码" Style="{StaticResource PrimaryButton}"
-                            Width="160" HorizontalAlignment="Center" Click="StartQr_Click" />
-                </StackPanel>
+            <Button Grid.Column="1" Style="{StaticResource M3OutlinedButton}"
+                    Content="关闭" IsCancel="True" MinWidth="84" Click="Close_Click" />
+        </Grid>
+
+        <!-- Content Views -->
+        <TabControl x:Name="LoginTabs" Style="{StaticResource M3ContentTabControl}" SelectedIndex="0">
+            <!-- View 1: QR Code Login -->
+            <TabItem>
+                <Border Style="{StaticResource M3Card}" Padding="20,18">
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Width="360">
+                        <Border Width="206" Height="206" Background="White" CornerRadius="18"
+                                HorizontalAlignment="Center" Padding="12" Margin="0,0,0,14">
+                            <Grid>
+                                <Image Source="{Binding QrPngBytes, Converter={StaticResource BytesToImage}}"
+                                       Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                                            Visibility="{Binding QrPngBytes, Converter={StaticResource InvBoolToVis}}">
+                                    <Path Data="{StaticResource IconQr}" Fill="#8E9099"
+                                          Width="40" Height="40" Stretch="Uniform"
+                                          HorizontalAlignment="Center" Margin="0,0,0,8" />
+                                    <TextBlock Text="点击下方按钮生成二维码" Foreground="#5B5E68" FontSize="12.5"
+                                               HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <Border CornerRadius="12" Background="{StaticResource M3SurfaceContainerHighBrush}"
+                                Padding="14,8" Margin="0,0,0,14">
+                            <TextBlock Text="{Binding QrStatusText}" TextWrapping="Wrap" TextAlignment="Center"
+                                       FontSize="12.5" Foreground="{StaticResource M3OnSurfaceVariantBrush}" />
+                        </Border>
+
+                        <Button Style="{StaticResource M3FilledButton}" Height="38" MinWidth="168"
+                                HorizontalAlignment="Center" Click="StartQr_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconRefresh}"
+                                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      Width="15" Height="15" Stretch="Uniform" Margin="0,0,8,0" />
+                                <TextBlock Text="刷新二维码" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Border>
             </TabItem>
 
-            <!-- Tab 2: Credentials + Steam Guard -->
-            <TabItem Header="账号密码 + Steam Guard">
-                <StackPanel Margin="6,18,6,0">
-                    <TextBlock Text="Steam 用户名" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                    <TextBox Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,12" />
+            <!-- View 2: Credentials + Steam Guard -->
+            <TabItem>
+                <Border Style="{StaticResource M3Card}" Padding="22,20">
+                    <StackPanel VerticalAlignment="Top">
+                        <TextBlock Text="Steam 用户名" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource M3OnSurfaceVariantBrush}" Margin="4,0,0,6" />
+                        <TextBox Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}"
+                                 Tag="输入账号名称" Margin="0,0,0,14" />
 
-                    <TextBlock Text="密码" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                    <PasswordBox x:Name="PasswordInput" Margin="0,0,0,14" />
+                        <TextBlock Text="密码" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource M3OnSurfaceVariantBrush}" Margin="4,0,0,6" />
+                        <PasswordBox x:Name="PasswordInput" Margin="0,0,0,18" KeyDown="PasswordInput_KeyDown" />
 
-                    <Button Content="登录" Style="{StaticResource PrimaryButton}"
-                            HorizontalAlignment="Left" MinWidth="100" Click="StartCredentials_Click" Margin="0,0,0,14" />
+                        <Button Style="{StaticResource M3FilledButton}" Content="登录 Steam"
+                                Height="40" HorizontalAlignment="Stretch" Click="StartCredentials_Click"
+                                Margin="0,0,0,14" />
 
-                    <TextBlock Text="{Binding CredStatusText}" TextWrapping="Wrap"
-                               Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,12" />
+                        <Border CornerRadius="12" Background="{StaticResource M3SurfaceContainerHighBrush}"
+                                Padding="14,10" Margin="0,0,0,14"
+                                Visibility="{Binding NeedsGuardCode, Converter={StaticResource InvBoolToVis}}">
+                            <TextBlock Text="{Binding CredStatusText}" TextWrapping="Wrap"
+                                       FontSize="12.5" Foreground="{StaticResource M3OnSurfaceVariantBrush}" />
+                        </Border>
 
-                    <Border Style="{StaticResource CardBorder}" Padding="12"
-                            Visibility="{Binding NeedsGuardCode, Converter={StaticResource BoolToVis}}">
-                        <StackPanel>
-                            <TextBlock Text="{Binding GuardPromptText}" TextWrapping="Wrap" Margin="0,0,0,8" />
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox Grid.Column="0" Text="{Binding GuardCodeInput, UpdateSourceTrigger=PropertyChanged}"
-                                         FontFamily="{StaticResource MonoFont}" Margin="0,0,8,0" />
-                                <Button Grid.Column="1" Content="提交验证码" Style="{StaticResource PrimaryButton}"
-                                        Click="SubmitGuard_Click" />
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
+                        <!-- Inline Steam Guard Prompt Card -->
+                        <Border CornerRadius="16" Background="{StaticResource M3PrimaryContainerBrush}"
+                                Padding="16"
+                                Visibility="{Binding NeedsGuardCode, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding GuardPromptText}" TextWrapping="Wrap"
+                                           FontSize="12.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource M3OnPrimaryContainerBrush}" Margin="0,0,0,10" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding GuardCodeInput, UpdateSourceTrigger=PropertyChanged}"
+                                             FontFamily="{StaticResource MonoFont}" Tag="5 位验证码" Margin="0,0,8,0"
+                                             KeyDown="GuardCodeInput_KeyDown" />
+                                    <Button Grid.Column="1" Style="{StaticResource M3FilledButton}"
+                                            Content="提交验证码" Height="40" Click="SubmitGuard_Click" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
             </TabItem>
         </TabControl>
     </DockPanel>

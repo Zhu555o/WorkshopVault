@@ -14,6 +14,15 @@ public partial class SettingsDialog : Window
         _ui = ui;
         InitializeComponent();
         DataContext = vm;
+        Loaded += (_, _) => WindowChromeHelper.ApplyDarkTitleBar(this);
+    }
+
+    private void Section_Changed(object sender, RoutedEventArgs e)
+    {
+        if (SettingsTabs == null) return;
+        if (TabNetworkRadio?.IsChecked == true) SettingsTabs.SelectedIndex = 1;
+        else if (TabLicenseRadio?.IsChecked == true) SettingsTabs.SelectedIndex = 2;
+        else SettingsTabs.SelectedIndex = 0;
     }
 
     private void BrowseOut_Click(object sender, RoutedEventArgs e)

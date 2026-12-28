@@ -1,426 +1,1218 @@
 <Window x:Class="WorkshopVault.App.Gui.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:gui="clr-namespace:WorkshopVault.App.Gui"
         Title="WorkshopVault — Steam 创意工坊版本库"
-        Width="1220" Height="820"
-        MinWidth="960" MinHeight="640"
-        WindowStartupLocation="CenterScreen">
+        Width="1280" Height="820"
+        MinWidth="1024" MinHeight="680"
+        WindowStartupLocation="CenterScreen"
+        Style="{StaticResource M3WindowStyle}"
+        gui:WindowChromeHelper.UseDarkTitleBar="True"
+        Background="#111318"
+        Foreground="#E3E2E9">
     <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="228" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
 
-        <!-- Top Bar -->
-        <Border Grid.Row="0" Background="{StaticResource BgSurfaceBrush}"
-                BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1"
-                Padding="16,12">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
-                    <Border Width="28" Height="28" CornerRadius="6" Background="{StaticResource AccentBrush}" Margin="0,0,10,0">
-                        <TextBlock Text="W" FontWeight="Bold" FontSize="15" Foreground="White"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+        <!-- =============================================================== -->
+        <!-- Left M3 Navigation Rail (SurfaceContainerLow #191C22)           -->
+        <!-- =============================================================== -->
+        <Border Grid.Column="0" Background="{StaticResource M3SurfaceContainerLowBrush}" Padding="14,20,14,16">
+            <DockPanel LastChildFill="True">
+                <!-- App Brand Mark -->
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,0,0,26">
+                    <Border Width="36" Height="36" CornerRadius="12"
+                            Background="{StaticResource M3PrimaryContainerBrush}" Margin="0,0,10,0">
+                        <Path Data="{StaticResource IconVaultLogo}"
+                              Fill="{StaticResource M3OnPrimaryContainerBrush}"
+                              Width="20" Height="20" Stretch="Uniform"
+                              HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
-                    <TextBlock Text="WorkshopVault" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
-                </StackPanel>
-
-                <TextBox Grid.Column="1"
-                         Text="{Binding QueryInput, UpdateSourceTrigger=PropertyChanged}"
-                         FontFamily="{StaticResource MonoFont}"
-                         FontSize="12.5"
-                         KeyDown="QueryBox_KeyDown"
-                         ToolTip="粘贴 Steam 创意工坊物品/合集 URL、数字 ID、steam:// 或 ws:&lt;id&gt;"
-                         Margin="0,0,10,0" />
-
-                <Button Grid.Column="2" Content="查询" Style="{StaticResource PrimaryButton}"
-                        Command="{Binding QueryCommand}" MinWidth="82" Margin="0,0,14,0" />
-
-                <Border Grid.Column="3" Style="{StaticResource BadgeBorder}" VerticalAlignment="Center" Margin="0,0,8,0">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse Width="8" Height="8" Margin="0,0,7,0">
-                            <Ellipse.Style>
-                                <Style TargetType="Ellipse">
-                                    <Setter Property="Fill" Value="{StaticResource TextMutedBrush}" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsAccountLoggedIn}" Value="True">
-                                            <Setter Property="Fill" Value="{StaticResource SuccessBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Ellipse.Style>
-                        </Ellipse>
-                        <TextBlock Text="{Binding AuthBadgeText}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="WorkshopVault" FontSize="15" FontWeight="SemiBold"
+                                   Foreground="{StaticResource M3OnSurfaceBrush}" />
+                        <TextBlock Text="创意工坊版本库" FontSize="11.5"
+                                   Foreground="{StaticResource M3OnSurfaceVariantBrush}" Margin="0,1,0,0" />
                     </StackPanel>
-                </Border>
-
-                <Button Grid.Column="4" Content="{Binding AuthActionText}"
-                        Command="{Binding AuthActionCommand}" Margin="0,0,8,0" MinWidth="64" />
-
-                <Button Grid.Column="5" Content="设置" Command="{Binding OpenSettingsCommand}" MinWidth="64" />
-            </Grid>
-        </Border>
-
-        <!-- Item Summary Card -->
-        <Border Grid.Row="1" Style="{StaticResource CardBorder}" Margin="16,12,16,8">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <StackPanel Grid.Column="0">
-                    <TextBlock Text="{Binding ItemTitle}" FontSize="17" FontWeight="SemiBold"
-                               TextTrimming="CharacterEllipsis" Margin="0,0,0,6" />
-                    <WrapPanel Orientation="Horizontal">
-                        <TextBlock Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,18,2">
-                            <Run Text="AppID " /><Run Text="{Binding ItemAppIdText, Mode=OneWay}" Foreground="{StaticResource TextPrimaryBrush}" FontFamily="{StaticResource MonoFont}" />
-                        </TextBlock>
-                        <TextBlock Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,18,2">
-                            <Run Text="Item ID " /><Run Text="{Binding ItemIdText, Mode=OneWay}" Foreground="{StaticResource TextPrimaryBrush}" FontFamily="{StaticResource MonoFont}" />
-                        </TextBlock>
-                        <TextBlock Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,18,2">
-                            <Run Text="最新 Manifest " /><Run Text="{Binding ItemManifestText, Mode=OneWay}" Foreground="{StaticResource TextPrimaryBrush}" FontFamily="{StaticResource MonoFont}" />
-                        </TextBlock>
-                        <TextBlock Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,18,2">
-                            <Run Text="大小 " /><Run Text="{Binding ItemSizeText, Mode=OneWay}" Foreground="{StaticResource TextPrimaryBrush}" />
-                        </TextBlock>
-                        <TextBlock Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,18,2">
-                            <Run Text="更新 " /><Run Text="{Binding ItemUpdatedText, Mode=OneWay}" Foreground="{StaticResource TextPrimaryBrush}" />
-                        </TextBlock>
-                        <TextBlock Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,18,2">
-                            <Run Text="可见性 " /><Run Text="{Binding ItemVisibilityText, Mode=OneWay}" Foreground="{StaticResource TextPrimaryBrush}" />
-                        </TextBlock>
-                    </WrapPanel>
-                    <TextBlock Text="{Binding ItemHintText}" FontSize="12" Foreground="{StaticResource TextMutedBrush}"
-                               Margin="0,4,0,0" Visibility="{Binding ItemHintText, Converter={StaticResource NonEmptyToVis}}" />
                 </StackPanel>
 
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
-                    <Button Content="复制 ID" Style="{StaticResource CompactButton}" Command="{Binding CopyItemIdCommand}" Margin="0,0,6,0" />
-                    <Button Content="复制 Manifest" Style="{StaticResource CompactButton}" Command="{Binding CopyManifestCommand}" Margin="0,0,6,0" />
-                    <Button Content="打开工坊网页" Style="{StaticResource CompactButton}" Command="{Binding OpenItemUrlCommand}" />
-                </StackPanel>
-            </Grid>
-        </Border>
-
-        <!-- Main Workspace Tabs -->
-        <TabControl Grid.Row="2" SelectedIndex="{Binding SelectedTabIndex}" Margin="16,0,16,8">
-            <!-- Tab 1: History Timeline -->
-            <TabItem Header="历史版本时间线">
-                <Grid Margin="0,10,0,0">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" MinHeight="180" />
-                        <RowDefinition Height="6" />
-                        <RowDefinition Height="140" MinHeight="90" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <!-- Search & History Toolbar -->
-                    <Grid Grid.Row="0" Margin="0,0,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="280" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <TextBox Grid.Column="0"
-                                 Text="{Binding HistorySearchText, UpdateSourceTrigger=PropertyChanged}"
-                                 ToolTip="按更新说明、Manifest ID、日期或 #序号即时筛选" />
-
-                        <TextBlock Grid.Column="1" Text="{Binding HistorySummaryText}"
-                                   Foreground="{StaticResource TextSecondaryBrush}" FontSize="12"
-                                   VerticalAlignment="Center" Margin="12,0" />
-
-                        <StackPanel Grid.Column="2" Orientation="Horizontal">
-                            <Button Content="全选" Style="{StaticResource CompactButton}" Command="{Binding SelectAllRevisionsCommand}" Margin="0,0,6,0" />
-                            <Button Content="清空勾选" Style="{StaticResource CompactButton}" Command="{Binding ClearRevisionSelectionCommand}" Margin="0,0,10,0" />
-                            <Button Content="拉取全部历史" Command="{Binding FetchAllHistoryCommand}" Margin="0,0,6,0" />
-                            <Button Content="强制刷新" Command="{Binding RefreshHistoryCommand}" Margin="0,0,6,0" />
-                            <Button Content="导出 JSON" Command="{Binding ExportHistoryCommand}" />
+                <!-- Bottom Pinned: Account Pill & Settings -->
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                    <Button Style="{StaticResource M3RailFooterButton}"
+                            Command="{Binding OpenSettingsCommand}"
+                            Margin="0,0,0,10">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource IconSettings}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  Width="18" Height="18" Stretch="Uniform"
+                                  VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <TextBlock Text="设置与许可证" VerticalAlignment="Center" />
                         </StackPanel>
-                    </Grid>
+                    </Button>
 
-                    <!-- Virtualized History DataGrid -->
-                    <DataGrid Grid.Row="1"
-                              ItemsSource="{Binding Revisions}"
-                              SelectedItem="{Binding SelectedRevision}"
-                              SelectionMode="Single">
-                        <DataGrid.Columns>
-                            <DataGridCheckBoxColumn Header="选" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="42" />
-                            <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="56" IsReadOnly="True" />
-                            <DataGridTextColumn Header="更新时间" Binding="{Binding DateText}" Width="140" IsReadOnly="True" />
-                            <DataGridTextColumn Header="Manifest ID" Binding="{Binding ManifestText}" Width="185" IsReadOnly="True">
-                                <DataGridTextColumn.ElementStyle>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
-                                    </Style>
-                                </DataGridTextColumn.ElementStyle>
-                            </DataGridTextColumn>
-                            <DataGridTextColumn Header="标记" Binding="{Binding TagText}" Width="58" IsReadOnly="True" />
-                            <DataGridTextColumn Header="更新说明摘要" Binding="{Binding Summary}" Width="*" IsReadOnly="True" />
-                        </DataGrid.Columns>
-                    </DataGrid>
-
-                    <GridSplitter Grid.Row="2" Height="6" HorizontalAlignment="Stretch" Background="Transparent" />
-
-                    <!-- Changelog Preview -->
-                    <Border Grid.Row="3" Background="{StaticResource BgSurfaceBrush}"
-                            BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" Padding="10">
-                        <DockPanel>
-                            <TextBlock DockPanel.Dock="Top" Text="完整更新说明（已去除 BBCode）"
-                                       FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}"
-                                       Margin="0,0,0,6" />
-                            <TextBox Text="{Binding SelectedChangelogText, Mode=OneWay}"
-                                     IsReadOnly="True" TextWrapping="Wrap"
-                                     VerticalScrollBarVisibility="Auto"
-                                     Background="{StaticResource BgInputBrush}" BorderThickness="0"
-                                     Padding="8" FontSize="12.5" VerticalContentAlignment="Top" />
-                        </DockPanel>
-                    </Border>
-
-                    <!-- Action Bar + Output Folder Picker -->
-                    <Grid Grid.Row="4" Margin="0,10,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <TextBlock Grid.Column="0" Text="输出目录" Foreground="{StaticResource TextSecondaryBrush}"
-                                   VerticalAlignment="Center" Margin="0,0,8,0" />
-                        <TextBox Grid.Column="1" Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}"
-                                 FontFamily="{StaticResource MonoFont}" FontSize="12" Margin="0,0,6,0" />
-                        <Button Grid.Column="2" Content="选择目录…" Command="{Binding BrowseOutputDirCommand}" Margin="0,0,12,0" />
-
-                        <StackPanel Grid.Column="3" Orientation="Horizontal">
-                            <Button Content="校验本地目录" Command="{Binding VerifyLocalDirCommand}" Margin="0,0,8,0" />
-                            <Button Content="对比选中的 2 个版本" Command="{Binding CompareSelectedRevisionsCommand}" Margin="0,0,8,0" />
-                            <Button Content="下载选中版本 (支持批量)" Style="{StaticResource PrimaryButton}"
-                                    Command="{Binding DownloadSelectedRevisionsCommand}" />
-                        </StackPanel>
-                    </Grid>
-                </Grid>
-            </TabItem>
-
-            <!-- Tab 2: Manifest Diff -->
-            <TabItem Header="版本差异对比 (Diff)">
-                <Grid Margin="0,10,0,0">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-
-                    <Border Grid.Row="0" Style="{StaticResource CardBorder}" Padding="12" Margin="0,0,0,8">
+                    <Button Style="{StaticResource M3AccountPillButton}"
+                            Command="{Binding AuthActionCommand}"
+                            ToolTip="{Binding AuthBadgeText}">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Grid Grid.Column="0" Width="32" Height="32" Margin="0,0,10,0">
+                                <Ellipse>
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="{StaticResource M3SurfaceContainerHighestBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsAccountLoggedIn}" Value="True">
+                                                    <Setter Property="Fill" Value="{StaticResource M3SuccessContainerBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <Path Data="{StaticResource IconAccount}" Width="16" Height="16" Stretch="Uniform"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Path.Style>
+                                        <Style TargetType="Path">
+                                            <Setter Property="Fill" Value="{StaticResource M3OnSurfaceVariantBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsAccountLoggedIn}" Value="True">
+                                                    <Setter Property="Fill" Value="{StaticResource M3SuccessBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Path.Style>
+                                </Path>
+                                <Ellipse Width="9" Height="9" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                         Stroke="{StaticResource M3SurfaceContainerBrush}" StrokeThickness="1.5">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="{StaticResource M3OutlineBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsAccountLoggedIn}" Value="True">
+                                                    <Setter Property="Fill" Value="{StaticResource M3SuccessBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                            </Grid>
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding AuthBadgeText}" FontSize="12" FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{StaticResource M3OnSurfaceBrush}" />
+                                <TextBlock Text="{Binding AuthActionText, StringFormat='点击{0}'}" FontSize="11"
+                                           Foreground="{StaticResource M3OnSurfaceVariantBrush}" Margin="0,1,0,0" />
+                            </StackPanel>
+                        </Grid>
+                    </Button>
+                </StackPanel>
+
+                <!-- Primary M3 Navigation Destinations -->
+                <StackPanel>
+                    <TextBlock Text="工作区" FontSize="11" FontWeight="SemiBold"
+                               Foreground="{StaticResource M3OutlineBrush}" Margin="14,0,0,8" />
+
+                    <RadioButton Style="{StaticResource M3NavRailItem}"
+                                 IsChecked="{Binding SelectedTabIndex, Converter={StaticResource IntEquals}, ConverterParameter=0, Mode=TwoWay}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource IconHistory}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                  Width="18" Height="18" Stretch="Uniform"
+                                  VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <TextBlock Text="历史版本" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+
+                    <RadioButton Style="{StaticResource M3NavRailItem}"
+                                 IsChecked="{Binding SelectedTabIndex, Converter={StaticResource IntEquals}, ConverterParameter=1, Mode=TwoWay}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource IconCompare}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                  Width="18" Height="18" Stretch="Uniform"
+                                  VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <TextBlock Text="版本对比" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+
+                    <RadioButton Style="{StaticResource M3NavRailItem}"
+                                 IsChecked="{Binding SelectedTabIndex, Converter={StaticResource IntEquals}, ConverterParameter=2, Mode=TwoWay}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource IconCollections}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                  Width="18" Height="18" Stretch="Uniform"
+                                  VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <TextBlock Text="合集批量" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+
+                    <RadioButton Style="{StaticResource M3NavRailItem}"
+                                 IsChecked="{Binding SelectedTabIndex, Converter={StaticResource IntEquals}, ConverterParameter=3, Mode=TwoWay}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0" Data="{StaticResource IconDownload}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                  Width="18" Height="18" Stretch="Uniform"
+                                  VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <TextBlock Grid.Column="1" Text="下载队列" VerticalAlignment="Center" />
+                            <Border Grid.Column="2" CornerRadius="10" MinWidth="22" Height="20" Padding="6,0"
+                                    Background="{StaticResource M3PrimaryBrush}"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding DownloadQueueCount, Converter={StaticResource PositiveToVis}}">
+                                <TextBlock Text="{Binding DownloadQueueCount}" FontSize="11" FontWeight="Bold"
+                                           Foreground="{StaticResource M3OnPrimaryBrush}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                    </RadioButton>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- =============================================================== -->
+        <!-- Right Main Content Area (Surface #111318)                       -->
+        <!-- =============================================================== -->
+        <Grid Grid.Column="1" Margin="24,14,24,10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Row 0: Top M3 Search Pill Bar -->
+            <Border Grid.Row="0" Height="46" CornerRadius="23"
+                    Background="{StaticResource M3SurfaceContainerHighBrush}"
+                    Padding="18,0,6,0" Margin="0,0,0,12">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Path Grid.Column="0" Data="{StaticResource IconSearch}"
+                          Fill="{StaticResource M3OnSurfaceVariantBrush}"
+                          Width="18" Height="18" Stretch="Uniform"
+                          VerticalAlignment="Center" Margin="0,0,12,0" />
+
+                    <TextBox Grid.Column="1"
+                             Style="{StaticResource M3BorderlessSearchInput}"
+                             Text="{Binding QueryInput, UpdateSourceTrigger=PropertyChanged}"
+                             Tag="粘贴 Steam 创意工坊物品链接、数字 ID、合集链接或 ws:&lt;id&gt;…"
+                             FontFamily="{StaticResource MonoFont}"
+                             FontSize="13"
+                             KeyDown="QueryBox_KeyDown" />
+
+                    <Button Grid.Column="2" Style="{StaticResource M3IconButton}"
+                            Command="{Binding ClearQueryCommand}"
+                            Width="32" Height="32" Margin="4,0"
+                            ToolTip="清空输入"
+                            Visibility="{Binding QueryInput, Converter={StaticResource NonEmptyToVis}}">
+                        <Path Data="{StaticResource IconClose}"
+                              Fill="{StaticResource M3OnSurfaceVariantBrush}"
+                              Width="14" Height="14" Stretch="Uniform" />
+                    </Button>
+
+                    <Button Grid.Column="3" Style="{StaticResource M3FilledButton}"
+                            Content="查询" Height="36" MinWidth="82"
+                            Command="{Binding QueryCommand}" />
+                </Grid>
+            </Border>
+
+            <!-- Row 1: Item Hero Summary Card (shown on History & Diff views only) -->
+            <Grid Grid.Row="1" Margin="0,0,0,12"
+                  Visibility="{Binding SelectedTabIndex, Converter={StaticResource TabShowsHero}}">
+                <!-- Loaded Item Hero Card -->
+                <Border Style="{StaticResource M3CardHero}" Padding="20,14"
+                        Visibility="{Binding HasCurrentItem, Converter={StaticResource BoolToVis}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0">
+                            <WrapPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                <TextBlock Text="{Binding ItemTitle}" FontSize="20" FontWeight="SemiBold"
+                                           Foreground="{StaticResource M3OnSurfaceBrush}"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                           Margin="0,0,12,0" />
+                                <Border Style="{StaticResource M3TonalBadge}" VerticalAlignment="Center"
+                                        Background="{StaticResource M3SecondaryContainerBrush}"
+                                        Visibility="{Binding ItemHintText, Converter={StaticResource NonEmptyToVis}}">
+                                    <TextBlock Text="{Binding ItemHintText}" FontSize="11.5" FontWeight="Medium"
+                                               Foreground="{StaticResource M3OnSecondaryContainerBrush}" />
+                                </Border>
+                            </WrapPanel>
+
+                            <WrapPanel Orientation="Horizontal">
+                                <Border Style="{StaticResource M3AssistChip}" Padding="9,3" Margin="0,0,6,2">
+                                    <TextBlock FontSize="11.5">
+                                        <Run Text="AppID  " Foreground="{StaticResource M3OnSurfaceVariantBrush}" /><Run Text="{Binding ItemAppIdText, Mode=OneWay}" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" Foreground="{StaticResource M3OnSurfaceBrush}" />
+                                    </TextBlock>
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Padding="9,3" Margin="0,0,6,2">
+                                    <TextBlock FontSize="11.5">
+                                        <Run Text="Item ID  " Foreground="{StaticResource M3OnSurfaceVariantBrush}" /><Run Text="{Binding ItemIdText, Mode=OneWay}" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" Foreground="{StaticResource M3OnSurfaceBrush}" />
+                                    </TextBlock>
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Padding="9,3" Margin="0,0,6,2" Background="{StaticResource M3PrimaryContainerBrush}">
+                                    <TextBlock FontSize="11.5">
+                                        <Run Text="最新 Manifest  " Foreground="{StaticResource M3OnPrimaryContainerBrush}" /><Run Text="{Binding ItemManifestText, Mode=OneWay}" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" Foreground="{StaticResource M3OnPrimaryContainerBrush}" />
+                                    </TextBlock>
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Padding="9,3" Margin="0,0,6,2">
+                                    <TextBlock FontSize="11.5">
+                                        <Run Text="大小  " Foreground="{StaticResource M3OnSurfaceVariantBrush}" /><Run Text="{Binding ItemSizeText, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource M3OnSurfaceBrush}" />
+                                    </TextBlock>
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Padding="9,3" Margin="0,0,6,2">
+                                    <TextBlock FontSize="11.5">
+                                        <Run Text="更新  " Foreground="{StaticResource M3OnSurfaceVariantBrush}" /><Run Text="{Binding ItemUpdatedText, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource M3OnSurfaceBrush}" />
+                                    </TextBlock>
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Padding="9,3" Margin="0,0,0,2">
+                                    <TextBlock FontSize="11.5">
+                                        <Run Text="可见性  " Foreground="{StaticResource M3OnSurfaceVariantBrush}" /><Run Text="{Binding ItemVisibilityText, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource M3OnSurfaceBrush}" />
+                                    </TextBlock>
+                                </Border>
+                            </WrapPanel>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="14,0,0,0">
+                            <Button Style="{StaticResource M3IconButton}" Command="{Binding CopyItemIdCommand}"
+                                    ToolTip="复制物品 ID" Margin="0,0,4,0">
+                                <Path Data="{StaticResource IconTag}"
+                                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      Width="16" Height="16" Stretch="Uniform" />
+                            </Button>
+                            <Button Style="{StaticResource M3IconButton}" Command="{Binding CopyManifestCommand}"
+                                    ToolTip="复制最新 Manifest ID" Margin="0,0,4,0">
+                                <Path Data="{StaticResource IconCopy}"
+                                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      Width="16" Height="16" Stretch="Uniform" />
+                            </Button>
+                            <Button Style="{StaticResource M3IconButton}" Command="{Binding OpenItemUrlCommand}"
+                                    ToolTip="在浏览器打开 Steam 创意工坊页面">
+                                <Path Data="{StaticResource IconOpenExternal}"
+                                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      Width="16" Height="16" Stretch="Uniform" />
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Empty Welcome Hero Card -->
+                <Border Style="{StaticResource M3CardHero}" Padding="18,12"
+                        Visibility="{Binding HasCurrentItem, Converter={StaticResource InvBoolToVis}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Width="52" Height="52" CornerRadius="16"
+                                Background="{StaticResource M3PrimaryContainerBrush}"
+                                VerticalAlignment="Center" Margin="0,0,16,0">
+                            <Path Data="{StaticResource IconVaultLogo}"
+                                  Fill="{StaticResource M3OnPrimaryContainerBrush}"
+                                  Width="28" Height="28" Stretch="Uniform"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="浏览、对比并下载 Steam 创意工坊历史版本"
+                                       FontSize="18" FontWeight="SemiBold"
+                                       Foreground="{StaticResource M3OnSurfaceBrush}" Margin="0,0,0,3" />
+                            <TextBlock Text="粘贴任意 Steam 创意工坊物品链接、数字 ID 或合集链接即可浏览并下载历史版本。"
+                                       FontSize="13" Foreground="{StaticResource M3OnSurfaceVariantBrush}" Margin="0,0,0,8" />
+
+                            <WrapPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                <Border Style="{StaticResource M3AssistChip}" Padding="9,3" Margin="0,0,6,2">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{StaticResource IconHistory}" Fill="{StaticResource M3PrimaryBrush}"
+                                              Width="12" Height="12" Stretch="Uniform" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="历史 Manifest 回滚" FontSize="11.5" Foreground="{StaticResource M3OnSurfaceBrush}" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Padding="9,3" Margin="0,0,6,2">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{StaticResource IconCompare}" Fill="{StaticResource M3TertiaryBrush}"
+                                              Width="12" Height="12" Stretch="Uniform" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="文件级差异对比" FontSize="11.5" Foreground="{StaticResource M3OnSurfaceBrush}" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Padding="9,3" Margin="0,0,0,2">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{StaticResource IconLayers}" Fill="{StaticResource M3SuccessBrush}"
+                                              Width="12" Height="12" Stretch="Uniform" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="增量 Chunk 复用" FontSize="11.5" Foreground="{StaticResource M3OnSurfaceBrush}" />
+                                    </StackPanel>
+                                </Border>
+                            </WrapPanel>
+
+                            <!-- Recent Queries (capped to 6; MaxWidth=188 guarantees <= 2 rows at 1024px) -->
+                            <ItemsControl ItemsSource="{Binding RecentQueries}"
+                                          Visibility="{Binding RecentQueries.Count, Converter={StaticResource PositiveToVis}}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Style="{StaticResource M3ChipButton}"
+                                                Height="24" Padding="9,0" Margin="0,2,6,2"
+                                                MaxWidth="188"
+                                                Command="{Binding DataContext.UseRecentQueryCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}"
+                                                ToolTip="{Binding}">
+                                            <TextBlock Text="{Binding}" FontFamily="{StaticResource MonoFont}" FontSize="11"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- Row 2: Main Content Views (TabControl with hidden strip) -->
+            <TabControl Grid.Row="2" Style="{StaticResource M3ContentTabControl}"
+                        SelectedIndex="{Binding SelectedTabIndex}">
+
+                <!-- ======================================================= -->
+                <!-- View 1: 历史版本时间线 (History)                          -->
+                <!-- ======================================================= -->
+                <TabItem>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="2.2*" MinHeight="104" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="*" MinHeight="104" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Compact M3 Toolbar -->
+                        <Grid Grid.Row="0" Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="260" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <TextBlock Grid.Column="0" Text="Base Manifest" VerticalAlignment="Center"
-                                       Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" />
-                            <TextBox Grid.Column="1" Text="{Binding DiffBaseManifest, UpdateSourceTrigger=PropertyChanged}"
-                                     FontFamily="{StaticResource MonoFont}" Margin="0,0,14,0" />
+                            <TextBox Grid.Column="0" Style="{StaticResource M3FilterPillTextBox}"
+                                     Text="{Binding HistorySearchText, UpdateSourceTrigger=PropertyChanged}"
+                                     Tag="筛选日志、Manifest、日期或 #…" />
 
-                            <TextBlock Grid.Column="2" Text="Target Manifest" VerticalAlignment="Center"
-                                       Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" />
-                            <TextBox Grid.Column="3" Text="{Binding DiffTargetManifest, UpdateSourceTrigger=PropertyChanged}"
-                                     FontFamily="{StaticResource MonoFont}" Margin="0,0,14,0" />
+                            <TextBlock Grid.Column="1" Text="{Binding HistorySummaryText}"
+                                       FontSize="12" Foreground="{StaticResource M3OnSurfaceVariantBrush}"
+                                       VerticalAlignment="Center" Margin="14,0"
+                                       TextTrimming="CharacterEllipsis" />
 
-                            <Button Grid.Column="4" Content="开始对比" Style="{StaticResource PrimaryButton}"
-                                    Command="{Binding RunDiffCommand}" MinWidth="96" />
+                            <StackPanel Grid.Column="2" Orientation="Horizontal">
+                                <Button Style="{StaticResource M3TextButton}" Content="全选"
+                                        Command="{Binding SelectAllRevisionsCommand}" Margin="0,0,2,0" />
+                                <Button Style="{StaticResource M3TextButton}" Content="清空"
+                                        Command="{Binding ClearRevisionSelectionCommand}" Margin="0,0,8,0" />
+                                <Button Style="{StaticResource M3CompactTonalButton}" Command="{Binding FetchAllHistoryCommand}" Margin="0,0,6,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{StaticResource IconHistory}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              Width="14" Height="14" Stretch="Uniform" Margin="0,0,6,0" />
+                                        <TextBlock Text="拉取全部" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource M3IconButton}" Width="32" Height="32"
+                                        Command="{Binding RefreshHistoryCommand}" ToolTip="强制刷新历史记录" Margin="0,0,4,0">
+                                    <Path Data="{StaticResource IconRefresh}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          Width="16" Height="16" Stretch="Uniform" />
+                                </Button>
+                                <Button Style="{StaticResource M3IconButton}" Width="32" Height="32"
+                                        Command="{Binding ExportHistoryCommand}" ToolTip="导出历史为 JSON">
+                                    <Path Data="{StaticResource IconExport}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          Width="16" Height="16" Stretch="Uniform" />
+                                </Button>
+                            </StackPanel>
                         </Grid>
-                    </Border>
 
-                    <Grid Grid.Row="1" Margin="0,0,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="260" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="{Binding DiffSummaryText}" FontSize="12.5"
-                                   Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                        <TextBox Grid.Column="1" Text="{Binding DiffFilterText, UpdateSourceTrigger=PropertyChanged}"
-                                 ToolTip="按路径或变更类型（新增/修改/删除）筛选" />
-                    </Grid>
+                        <!-- History DataGrid Card -->
+                        <Border Grid.Row="1" Style="{StaticResource M3Card}" Padding="0" ClipToBounds="True">
+                            <Grid>
+                                <DataGrid ItemsSource="{Binding Revisions}"
+                                          SelectedItem="{Binding SelectedRevision}"
+                                          SelectionMode="Single">
+                                <DataGrid.Columns>
+                                    <DataGridTemplateColumn Header="选" Width="54">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <CheckBox IsChecked="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="54" IsReadOnly="True">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource M3OutlineBrush}" />
+                                                <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="更新时间" Binding="{Binding DateText}" Width="148" IsReadOnly="True">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource M3OnSurfaceVariantBrush}" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="Manifest ID" Binding="{Binding ManifestText}" Width="200" IsReadOnly="True">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+                                                <Setter Property="Foreground" Value="{StaticResource M3OnSurfaceBrush}" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTemplateColumn Header="状态" Width="74">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Border CornerRadius="8" Padding="8,2" HorizontalAlignment="Left"
+                                                        Background="{StaticResource M3PrimaryContainerBrush}"
+                                                        Visibility="{Binding TagText, Converter={StaticResource NonEmptyToVis}}">
+                                                    <TextBlock Text="{Binding TagText}" FontSize="11" FontWeight="SemiBold"
+                                                               Foreground="{StaticResource M3OnPrimaryContainerBrush}" />
+                                                </Border>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="更新说明摘要" Binding="{Binding Summary}" Width="*" IsReadOnly="True">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                                <Setter Property="Foreground" Value="{StaticResource M3OnSurfaceBrush}" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                </DataGrid.Columns>
+                                </DataGrid>
 
-                    <DataGrid Grid.Row="2" ItemsSource="{Binding DiffRows}">
-                        <DataGrid.Columns>
-                            <DataGridTemplateColumn Header="变更" Width="80">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding KindBadge}" FontWeight="SemiBold"
-                                                   Foreground="{Binding Kind, Converter={StaticResource DiffKindBrush}}" />
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                            <DataGridTextColumn Header="文件路径" Binding="{Binding RelativePath}" Width="*" IsReadOnly="True">
-                                <DataGridTextColumn.ElementStyle>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
-                                    </Style>
-                                </DataGridTextColumn.ElementStyle>
-                            </DataGridTextColumn>
-                        </DataGrid.Columns>
-                    </DataGrid>
-                </Grid>
-            </TabItem>
-
-            <!-- Tab 3: Collection Batch -->
-            <TabItem Header="合集批量">
-                <Grid Margin="0,10,0,0">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-
-                    <Grid Grid.Row="0" Margin="0,0,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="{Binding CollectionSummaryText}"
-                                   Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                        <StackPanel Grid.Column="1" Orientation="Horizontal">
-                            <Button Content="读取顶部合集 ID" Command="{Binding LoadCollectionCommand}" Margin="0,0,6,0" />
-                            <Button Content="全选" Style="{StaticResource CompactButton}" Command="{Binding SelectAllCollectionCommand}" Margin="0,0,6,0" />
-                            <Button Content="取消全选" Style="{StaticResource CompactButton}" Command="{Binding UnselectAllCollectionCommand}" Margin="0,0,10,0" />
-                            <Button Content="批量下载选中项" Style="{StaticResource PrimaryButton}" Command="{Binding EnqueueCollectionSelectedCommand}" />
-                        </StackPanel>
-                    </Grid>
-
-                    <DataGrid Grid.Row="1" ItemsSource="{Binding CollectionItems}">
-                        <DataGrid.Columns>
-                            <DataGridCheckBoxColumn Header="选" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="42" />
-                            <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="48" IsReadOnly="True" />
-                            <DataGridTextColumn Header="名称" Binding="{Binding Title}" Width="*" IsReadOnly="True" />
-                            <DataGridTextColumn Header="Item ID" Binding="{Binding ItemId}" Width="125" IsReadOnly="True" />
-                            <DataGridTextColumn Header="Manifest ID" Binding="{Binding ManifestText}" Width="175" IsReadOnly="True" />
-                            <DataGridTextColumn Header="大小" Binding="{Binding SizeText}" Width="90" IsReadOnly="True" />
-                            <DataGridTextColumn Header="更新" Binding="{Binding UpdatedText}" Width="100" IsReadOnly="True" />
-                            <DataGridTemplateColumn Header="操作" Width="120">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <Button Content="查看该项历史" Style="{StaticResource CompactButton}"
-                                                Command="{Binding DataContext.InspectCollectionItemCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                CommandParameter="{Binding}" />
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                        </DataGrid.Columns>
-                    </DataGrid>
-                </Grid>
-            </TabItem>
-
-            <!-- Tab 4: Download Queue -->
-            <TabItem Header="下载队列">
-                <Grid Margin="0,10,0,0">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-
-                    <Grid Grid.Row="0" Margin="0,0,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="{Binding ActiveDownloadText}"
-                                   Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                        <StackPanel Grid.Column="1" Orientation="Horizontal">
-                            <Button Content="打开输出目录" Command="{Binding OpenOutputRootCommand}" Margin="0,0,8,0" />
-                            <Button Content="清理已完成/失败" Command="{Binding ClearCompletedDownloadsCommand}" />
-                        </StackPanel>
-                    </Grid>
-
-                    <DataGrid Grid.Row="1" ItemsSource="{Binding DownloadQueue}" RowHeight="48">
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="物品" Binding="{Binding Title}" Width="*" IsReadOnly="True" />
-                            <DataGridTextColumn Header="Manifest" Binding="{Binding ManifestText}" Width="155" IsReadOnly="True" />
-                            <DataGridTemplateColumn Header="状态" Width="96">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding StateText}" FontWeight="SemiBold"
-                                                   Foreground="{Binding State, Converter={StaticResource TaskStateBrush}}"
-                                                   ToolTip="{Binding ErrorMessage}" />
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                            <DataGridTemplateColumn Header="进度" Width="170">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <StackPanel VerticalAlignment="Center">
-                                            <ProgressBar Minimum="0" Maximum="100" Value="{Binding Percent, Mode=OneWay}" Height="7" />
-                                            <TextBlock Text="{Binding SizeText}" FontSize="11"
-                                                       Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" />
+                                <!-- Empty History Guidance Overlay (offset below 40px column header) -->
+                                <Grid Margin="0,40,0,0" IsHitTestVisible="False"
+                                      Visibility="{Binding Revisions.Count, Converter={StaticResource ZeroToVis}}">
+                                    <Viewbox StretchDirection="DownOnly" Stretch="Uniform"
+                                             HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16,4">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Path Data="{StaticResource IconHistory}" Fill="{StaticResource M3OutlineVariantBrush}"
+                                                  Width="24" Height="24" Stretch="Uniform"
+                                                  VerticalAlignment="Center" Margin="0,0,12,0" />
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="暂无历史版本记录" FontSize="14" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource M3OnSurfaceVariantBrush}"
+                                                           Margin="0,0,0,2" />
+                                                <TextBlock Text="在上方搜索栏粘贴 Steam 创意工坊链接或数字 ID 并点击「查询」"
+                                                           FontSize="12" Foreground="{StaticResource M3OutlineBrush}" />
+                                            </StackPanel>
                                         </StackPanel>
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                            <DataGridTextColumn Header="速度" Binding="{Binding SpeedText}" Width="96" IsReadOnly="True" />
-                            <DataGridTextColumn Header="增量复用" Binding="{Binding ReusedText}" Width="125" IsReadOnly="True" />
-                            <DataGridTemplateColumn Header="操作" Width="210">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
+                                    </Viewbox>
+                                </Grid>
+                            </Grid>
+                        </Border>
+
+                        <!-- Subtle Splitter Handle -->
+                        <GridSplitter Grid.Row="2" Height="10" HorizontalAlignment="Stretch" Background="Transparent" Cursor="SizeNS">
+                            <GridSplitter.Template>
+                                <ControlTemplate TargetType="GridSplitter">
+                                    <Grid Background="Transparent">
+                                        <Border Width="44" Height="3" CornerRadius="1.5"
+                                                Background="{StaticResource M3OutlineVariantBrush}"
+                                                HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Grid>
+                                </ControlTemplate>
+                            </GridSplitter.Template>
+                        </GridSplitter>
+
+                        <!-- Changelog Reader Card -->
+                        <Border Grid.Row="3" Style="{StaticResource M3CardLow}" Padding="14,10">
+                            <DockPanel>
+                                <Grid DockPanel.Dock="Top" Margin="0,0,0,7">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <Path Data="{StaticResource IconDescription}" Fill="{StaticResource M3OnSurfaceVariantBrush}"
+                                              Width="15" Height="15" Stretch="Uniform" Margin="0,0,6,0" />
+                                        <TextBlock Text="更新说明" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource M3OnSurfaceVariantBrush}" />
+                                    </StackPanel>
+
+                                    <Border Grid.Column="1" CornerRadius="8" Background="{StaticResource M3SurfaceContainerHighBrush}"
+                                            Padding="10,3" VerticalAlignment="Center"
+                                            Visibility="{Binding SelectedRevision, Converter={StaticResource NonNullToVis}}">
                                         <StackPanel Orientation="Horizontal">
-                                            <Button Content="取消" Style="{StaticResource CompactButton}" Margin="0,0,4,0"
-                                                    IsEnabled="{Binding CanCancel}"
-                                                    Command="{Binding DataContext.CancelDownloadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                    CommandParameter="{Binding}" />
-                                            <Button Content="重试" Style="{StaticResource CompactButton}" Margin="0,0,4,0"
-                                                    IsEnabled="{Binding CanRetry}"
-                                                    Command="{Binding DataContext.RetryDownloadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                    CommandParameter="{Binding}" />
-                                            <Button Content="打开文件夹" Style="{StaticResource CompactButton}"
-                                                    IsEnabled="{Binding CanOpenFolder}"
-                                                    Command="{Binding DataContext.OpenDownloadFolderCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                    CommandParameter="{Binding}" />
+                                            <TextBlock Text="{Binding SelectedRevisionManifestText}"
+                                                       FontFamily="{StaticResource MonoFont}" FontSize="12"
+                                                       Foreground="{StaticResource M3PrimaryBrush}"
+                                                       VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            <Button Style="{StaticResource M3IconButton}" Width="22" Height="22"
+                                                    Command="{Binding CopySelectedManifestCommand}"
+                                                    ToolTip="复制该版本 Manifest ID">
+                                                <Path Data="{StaticResource IconCopy}" Fill="{StaticResource M3OnSurfaceVariantBrush}"
+                                                      Width="12" Height="12" Stretch="Uniform" />
+                                            </Button>
                                         </StackPanel>
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                        </DataGrid.Columns>
-                    </DataGrid>
-                </Grid>
-            </TabItem>
-        </TabControl>
+                                    </Border>
 
-        <!-- Status Bar -->
-        <Border Grid.Row="3" Background="{StaticResource BgSurfaceBrush}"
-                BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,1,0,0"
-                Padding="16,7">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="{Binding StatusMessage}" FontSize="12"
-                           Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Text="{Binding ActiveDownloadText}" FontSize="12"
-                           Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="16,0" />
-                <Button Grid.Column="2" Content="缓存目录" Style="{StaticResource CompactButton}"
-                        Command="{Binding OpenDataDirCommand}" Margin="0,0,6,0" />
-                <Button Grid.Column="3" Content="输出目录" Style="{StaticResource CompactButton}"
-                        Command="{Binding OpenOutputRootCommand}" />
-            </Grid>
-        </Border>
+                                    <Button Grid.Column="3" Style="{StaticResource M3CompactTonalButton}"
+                                            Command="{Binding DownloadSingleRevisionCommand}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Data="{StaticResource IconDownload}"
+                                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                  Width="14" Height="14" Stretch="Uniform" Margin="0,0,6,0" />
+                                            <TextBlock Text="下载此版本" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+
+                                <Border Style="{StaticResource M3CardInset}" Padding="12,8">
+                                    <TextBox Style="{StaticResource M3ReadOnlyWellTextBox}"
+                                             Text="{Binding SelectedChangelogText, Mode=OneWay}"
+                                             FontSize="13" />
+                                </Border>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- Action Bar + Output Folder Pill -->
+                        <Grid Grid.Row="4" Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Output directory picker pill -->
+                            <Border Grid.Column="0" CornerRadius="18" Height="38"
+                                    Background="{StaticResource M3SurfaceContainerHighBrush}"
+                                    Padding="12,0,4,0" Margin="0,0,14,0">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Path Grid.Column="0" Data="{StaticResource IconFolder}"
+                                          Fill="{StaticResource M3OnSurfaceVariantBrush}"
+                                          Width="15" Height="15" Stretch="Uniform"
+                                          VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <TextBox Grid.Column="1" Style="{StaticResource M3BorderlessSearchInput}"
+                                             Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}"
+                                             FontFamily="{StaticResource MonoFont}" FontSize="12"
+                                             Tag="下载输出目录…" />
+                                    <Button Grid.Column="2" Style="{StaticResource M3CompactTonalButton}"
+                                            Content="更改" Command="{Binding BrowseOutputDirCommand}"
+                                            Margin="6,0,0,0" />
+                                </Grid>
+                            </Border>
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                <Button Style="{StaticResource M3OutlinedButton}" Height="38" Margin="0,0,8,0"
+                                        Command="{Binding VerifyLocalDirCommand}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{StaticResource IconVerify}"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              Width="15" Height="15" Stretch="Uniform" Margin="0,0,6,0" />
+                                        <TextBlock Text="校验本地" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button Style="{StaticResource M3TonalButton}" Height="38" Margin="0,0,8,0"
+                                        Command="{Binding CompareSelectedRevisionsCommand}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{StaticResource IconCompare}"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              Width="15" Height="15" Stretch="Uniform" Margin="0,0,6,0" />
+                                        <TextBlock Text="对比选中 (2)" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button Style="{StaticResource M3FilledButton}" Height="38"
+                                        Command="{Binding DownloadSelectedRevisionsCommand}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{StaticResource IconDownload}"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              Width="16" Height="16" Stretch="Uniform" Margin="0,0,6,0" />
+                                        <TextBlock Text="下载选中版本" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
+                </TabItem>
+
+                <!-- ======================================================= -->
+                <!-- View 2: 版本差异对比 (Diff)                               -->
+                <!-- ======================================================= -->
+                <TabItem>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Manifest Selector Card -->
+                        <Border Grid.Row="0" Style="{StaticResource M3Card}" Padding="18,14" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Base Manifest (基准版本)" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource M3OnSurfaceVariantBrush}" Margin="4,0,0,6" />
+                                    <ComboBox ItemsSource="{Binding AvailableManifestIds}"
+                                              Text="{Binding DiffBaseManifest, UpdateSourceTrigger=PropertyChanged}"
+                                              IsEditable="True" FontFamily="{StaticResource MonoFont}" />
+                                </StackPanel>
+
+                                <Button Grid.Column="1" Style="{StaticResource M3IconButton}"
+                                        Command="{Binding SwapDiffManifestsCommand}"
+                                        VerticalAlignment="Bottom" Margin="10,0,10,2"
+                                        ToolTip="交换 Base 与 Target Manifest">
+                                    <Path Data="{StaticResource IconSwap}"
+                                          Fill="{StaticResource M3PrimaryBrush}"
+                                          Width="18" Height="18" Stretch="Uniform" />
+                                </Button>
+
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="Target Manifest (目标版本)" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource M3OnSurfaceVariantBrush}" Margin="4,0,0,6" />
+                                    <ComboBox ItemsSource="{Binding AvailableManifestIds}"
+                                              Text="{Binding DiffTargetManifest, UpdateSourceTrigger=PropertyChanged}"
+                                              IsEditable="True" FontFamily="{StaticResource MonoFont}" />
+                                </StackPanel>
+
+                                <Button Grid.Column="3" Style="{StaticResource M3FilledButton}"
+                                        Content="开始对比" Height="40" MinWidth="108"
+                                        VerticalAlignment="Bottom" Margin="14,0,0,0"
+                                        Command="{Binding RunDiffCommand}" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Tonal Summary Pills + Filter Pill -->
+                        <Grid Grid.Row="1" Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="260" />
+                            </Grid.ColumnDefinitions>
+
+                            <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center"
+                                       Visibility="{Binding HasDiffResults, Converter={StaticResource BoolToVis}}">
+                                <Border CornerRadius="10" Background="{StaticResource M3SuccessContainerBrush}"
+                                        Padding="12,5" Margin="0,0,8,0">
+                                    <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource M3OnSuccessContainerBrush}">
+                                        <Run Text="新增 " /><Run Text="{Binding DiffAddedCount, Mode=OneWay}" />
+                                    </TextBlock>
+                                </Border>
+                                <Border CornerRadius="10" Background="{StaticResource M3WarningContainerBrush}"
+                                        Padding="12,5" Margin="0,0,8,0">
+                                    <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource M3OnWarningContainerBrush}">
+                                        <Run Text="修改 " /><Run Text="{Binding DiffModifiedCount, Mode=OneWay}" />
+                                    </TextBlock>
+                                </Border>
+                                <Border CornerRadius="10" Background="{StaticResource M3DangerContainerBrush}"
+                                        Padding="12,5" Margin="0,0,8,0">
+                                    <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource M3OnErrorContainerBrush}">
+                                        <Run Text="删除 " /><Run Text="{Binding DiffRemovedCount, Mode=OneWay}" />
+                                    </TextBlock>
+                                </Border>
+                                <Border CornerRadius="10" Background="{StaticResource M3SecondaryContainerBrush}"
+                                        Padding="12,5">
+                                    <TextBlock FontSize="12.5" FontWeight="Medium" Foreground="{StaticResource M3OnSecondaryContainerBrush}">
+                                        <Run Text="预计增量 " /><Run Text="{Binding DiffEstimatedBytesText, Mode=OneWay}" FontWeight="SemiBold" />
+                                    </TextBlock>
+                                </Border>
+                            </WrapPanel>
+
+                            <TextBlock Grid.Column="0" Text="{Binding DiffSummaryText}"
+                                       FontSize="12.5" Foreground="{StaticResource M3OnSurfaceVariantBrush}"
+                                       VerticalAlignment="Center"
+                                       Visibility="{Binding HasDiffResults, Converter={StaticResource InvBoolToVis}}" />
+
+                            <TextBox Grid.Column="1" Style="{StaticResource M3FilterPillTextBox}"
+                                     Text="{Binding DiffFilterText, UpdateSourceTrigger=PropertyChanged}"
+                                     Tag="按路径或 新增/修改/删除 筛选…" />
+                        </Grid>
+
+                        <!-- Diff Results Table Card -->
+                        <Border Grid.Row="2" Style="{StaticResource M3Card}" Padding="0" ClipToBounds="True">
+                            <DataGrid ItemsSource="{Binding DiffRows}">
+                                <DataGrid.Columns>
+                                    <DataGridTemplateColumn Header="变更类型" Width="110">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Border CornerRadius="8" Padding="10,3" HorizontalAlignment="Left"
+                                                        Background="{Binding Kind, Converter={StaticResource DiffKindContainer}}">
+                                                    <TextBlock Text="{Binding KindBadge}" FontSize="12" FontWeight="SemiBold"
+                                                               Foreground="{Binding Kind, Converter={StaticResource DiffKindBrush}}" />
+                                                </Border>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="文件路径" Binding="{Binding RelativePath}" Width="*" IsReadOnly="True">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+                                                <Setter Property="Foreground" Value="{StaticResource M3OnSurfaceBrush}" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Border>
+                    </Grid>
+                </TabItem>
+
+                <!-- ======================================================= -->
+                <!-- View 3: 合集批量 (Collection)                             -->
+                <!-- ======================================================= -->
+                <TabItem>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Border Grid.Row="0" Style="{StaticResource M3Card}" Padding="16,12" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Grid.Column="0" Text="{Binding CollectionSummaryText}"
+                                           FontSize="13" FontWeight="Medium"
+                                           Foreground="{StaticResource M3OnSurfaceBrush}"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                           Margin="0,0,12,0" />
+
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button Style="{StaticResource M3TextButton}" Content="全选"
+                                            Command="{Binding SelectAllCollectionCommand}" Margin="0,0,2,0" />
+                                    <Button Style="{StaticResource M3TextButton}" Content="反选/清空"
+                                            Command="{Binding UnselectAllCollectionCommand}" Margin="0,0,8,0" />
+                                    <Button Style="{StaticResource M3TonalButton}" Content="读取顶部合集 ID"
+                                            Command="{Binding LoadCollectionCommand}" Margin="0,0,8,0" />
+                                    <Button Style="{StaticResource M3FilledButton}"
+                                            Command="{Binding EnqueueCollectionSelectedCommand}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Data="{StaticResource IconDownload}"
+                                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                  Width="15" Height="15" Stretch="Uniform" Margin="0,0,6,0" />
+                                            <TextBlock Text="批量下载选中项" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <Border Grid.Row="1" Style="{StaticResource M3Card}" Padding="0" ClipToBounds="True">
+                            <DataGrid ItemsSource="{Binding CollectionItems}" RowHeight="48"
+                                      ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <DataGrid.Resources>
+                                    <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+                                        <Setter Property="Padding" Value="8,0" />
+                                    </Style>
+                                    <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+                                        <Setter Property="Padding" Value="8,0" />
+                                    </Style>
+                                </DataGrid.Resources>
+                                <DataGrid.Columns>
+                                    <DataGridTemplateColumn Header="选" Width="42">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <CheckBox IsChecked="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="34" IsReadOnly="True">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource M3OutlineBrush}" />
+                                                <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+                                                <Setter Property="FontSize" Value="12" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="名称" Binding="{Binding Title}" Width="*" MinWidth="168" IsReadOnly="True">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="FontWeight" Value="Medium" />
+                                                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="Item ID" Binding="{Binding ItemId}" Width="94" IsReadOnly="True">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+                                                <Setter Property="FontSize" Value="12" />
+                                                <Setter Property="Foreground" Value="{StaticResource M3OnSurfaceVariantBrush}" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="Manifest ID" Binding="{Binding ManifestText}" Width="170" IsReadOnly="True">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+                                                <Setter Property="FontSize" Value="12" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="大小" Binding="{Binding SizeText}" Width="68" IsReadOnly="True">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="FontSize" Value="12" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="更新日期" Binding="{Binding UpdatedText}" Width="84" IsReadOnly="True">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="FontSize" Value="12" />
+                                                <Setter Property="Foreground" Value="{StaticResource M3OnSurfaceVariantBrush}" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTemplateColumn Header="操作" Width="88">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Button Style="{StaticResource M3CompactTonalButton}"
+                                                        Padding="10,0"
+                                                        Content="查看历史"
+                                                        Command="{Binding DataContext.InspectCollectionItemCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Border>
+                    </Grid>
+                </TabItem>
+
+                <!-- ======================================================= -->
+                <!-- View 4: 下载队列 (M3 Tonal Download Cards)                -->
+                <!-- ======================================================= -->
+                <TabItem>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Queue Header Bar -->
+                        <Grid Grid.Row="0" Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="下载队列" FontSize="17" FontWeight="SemiBold"
+                                           Foreground="{StaticResource M3OnSurfaceBrush}" Margin="2,0,12,0" />
+                                <Border CornerRadius="10" Background="{StaticResource M3SurfaceContainerHighBrush}"
+                                        Padding="10,4" Margin="0,0,8,0">
+                                    <TextBlock Text="{Binding ActiveDownloadText}" FontSize="12" FontWeight="Medium"
+                                               Foreground="{StaticResource M3OnSurfaceVariantBrush}" />
+                                </Border>
+                                <Border CornerRadius="10" Background="{StaticResource M3SecondaryContainerBrush}"
+                                        Padding="10,4"
+                                        Visibility="{Binding DownloadQueueCount, Converter={StaticResource PositiveToVis}}">
+                                    <TextBlock FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{StaticResource M3OnSecondaryContainerBrush}">
+                                        <Run Text="共 " /><Run Text="{Binding DownloadQueueCount, Mode=OneWay}" /><Run Text=" 项任务" />
+                                    </TextBlock>
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                <Button Style="{StaticResource M3OutlinedButton}" Height="36" Margin="0,0,8,0"
+                                        Command="{Binding OpenOutputRootCommand}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{StaticResource IconFolder}"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              Width="15" Height="15" Stretch="Uniform" Margin="0,0,6,0" />
+                                        <TextBlock Text="打开输出目录" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource M3TonalButton}" Height="36"
+                                        Command="{Binding ClearCompletedDownloadsCommand}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{StaticResource IconTrash}"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              Width="15" Height="15" Stretch="Uniform" Margin="0,0,6,0" />
+                                        <TextBlock Text="清理已完成" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Empty Queue State -->
+                        <Border Grid.Row="1" Style="{StaticResource M3Card}"
+                                Visibility="{Binding DownloadQueueCount, Converter={StaticResource ZeroToVis}}">
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Border Width="64" Height="64" CornerRadius="20"
+                                        Background="{StaticResource M3SurfaceContainerHighBrush}"
+                                        HorizontalAlignment="Center" Margin="0,0,0,14">
+                                    <Path Data="{StaticResource IconDownload}"
+                                          Fill="{StaticResource M3OutlineBrush}"
+                                          Width="28" Height="28" Stretch="Uniform"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock Text="下载队列为空" FontSize="16" FontWeight="SemiBold"
+                                           HorizontalAlignment="Center" Margin="0,0,0,6" />
+                                <TextBlock Text="在「历史版本」或「合集批量」中选择条目即可加入并发下载队列。"
+                                           FontSize="13" Foreground="{StaticResource M3OnSurfaceVariantBrush}"
+                                           HorizontalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- M3 Tonal Download Cards List -->
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                                      Visibility="{Binding DownloadQueueCount, Converter={StaticResource PositiveToVis}}">
+                            <ItemsControl ItemsSource="{Binding DownloadQueue}" Margin="0,0,4,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource M3CardHigh}" Padding="20,16" Margin="0,0,0,10">
+                                            <StackPanel>
+                                                <!-- Top Row: Title, Manifest Chip, State Badge, Action Buttons -->
+                                                <Grid Margin="0,0,0,12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                                            <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource M3OnSurfaceBrush}"
+                                                                       VerticalAlignment="Center" Margin="0,0,10,0" />
+                                                            <Border CornerRadius="8" Padding="9,2.5"
+                                                                    Background="{Binding State, Converter={StaticResource TaskStateContainer}}"
+                                                                    VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding StateText}" FontSize="11.5" FontWeight="SemiBold"
+                                                                           Foreground="{Binding State, Converter={StaticResource TaskStateBrush}}" />
+                                                            </Border>
+                                                        </WrapPanel>
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Border Grid.Column="0" CornerRadius="6" Background="{StaticResource M3SurfaceContainerLowBrush}"
+                                                                    Padding="8,2" Margin="0,0,8,0">
+                                                                <TextBlock FontSize="11.5" FontFamily="{StaticResource MonoFont}"
+                                                                           Foreground="{StaticResource M3OnSurfaceVariantBrush}">
+                                                                    <Run Text="Manifest " /><Run Text="{Binding ManifestText, Mode=OneWay}" Foreground="{StaticResource M3OnSurfaceBrush}" />
+                                                                </TextBlock>
+                                                            </Border>
+                                                            <TextBlock Grid.Column="1" Text="{Binding OutputPath}" FontSize="11.5"
+                                                                       FontFamily="{StaticResource MonoFont}"
+                                                                       Foreground="{StaticResource M3OutlineBrush}"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       ToolTip="{Binding OutputPath}"
+                                                                       VerticalAlignment="Center" />
+                                                        </Grid>
+                                                    </StackPanel>
+
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                                                        <Button Style="{StaticResource M3CompactTonalButton}" Margin="0,0,6,0"
+                                                                Visibility="{Binding CanOpenFolder, Converter={StaticResource BoolToVis}}"
+                                                                Command="{Binding DataContext.OpenDownloadFolderCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <Path Data="{StaticResource IconFolder}"
+                                                                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                                      Width="13" Height="13" Stretch="Uniform" Margin="0,0,5,0" />
+                                                                <TextBlock Text="打开文件夹" VerticalAlignment="Center" />
+                                                            </StackPanel>
+                                                        </Button>
+
+                                                        <Button Style="{StaticResource M3CompactPrimaryTonalButton}" Margin="0,0,6,0"
+                                                                Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}"
+                                                                Command="{Binding DataContext.RetryDownloadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <Path Data="{StaticResource IconRetry}"
+                                                                      Fill="{StaticResource M3OnPrimaryContainerBrush}"
+                                                                      Width="13" Height="13" Stretch="Uniform" Margin="0,0,5,0" />
+                                                                <TextBlock Text="重试" VerticalAlignment="Center" />
+                                                            </StackPanel>
+                                                        </Button>
+
+                                                        <Button Style="{StaticResource M3DangerTonalButton}" Height="30" Padding="12,0"
+                                                                Visibility="{Binding CanCancel, Converter={StaticResource BoolToVis}}"
+                                                                Command="{Binding DataContext.CancelDownloadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <Path Data="{StaticResource IconCancel}"
+                                                                      Fill="{StaticResource M3OnErrorContainerBrush}"
+                                                                      Width="13" Height="13" Stretch="Uniform" Margin="0,0,5,0" />
+                                                                <TextBlock Text="取消" VerticalAlignment="Center" />
+                                                            </StackPanel>
+                                                        </Button>
+                                                    </StackPanel>
+                                                </Grid>
+
+                                                <!-- Progress Bar -->
+                                                <ProgressBar Minimum="0" Maximum="100" Value="{Binding Percent, Mode=OneWay}"
+                                                             Height="6" Margin="0,0,0,10">
+                                                    <ProgressBar.Style>
+                                                        <Style TargetType="ProgressBar" BasedOn="{StaticResource {x:Type ProgressBar}}">
+                                                            <Setter Property="Foreground" Value="{StaticResource M3PrimaryBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding State}" Value="Completed">
+                                                                    <Setter Property="Foreground" Value="{StaticResource M3SuccessBrush}" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding State}" Value="Failed">
+                                                                    <Setter Property="Foreground" Value="{StaticResource M3ErrorBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </ProgressBar.Style>
+                                                </ProgressBar>
+
+                                                <!-- Metrics Row -->
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <TextBlock Grid.Column="0" FontSize="12.5" FontWeight="SemiBold"
+                                                               Foreground="{StaticResource M3OnSurfaceBrush}" Margin="0,0,12,0"
+                                                               VerticalAlignment="Center">
+                                                        <Run Text="{Binding Percent, Mode=OneWay, StringFormat='{}{0:0.#}%'}" />
+                                                    </TextBlock>
+
+                                                    <TextBlock Grid.Column="1" Text="{Binding SizeText}" FontSize="12"
+                                                               Foreground="{StaticResource M3OnSurfaceVariantBrush}"
+                                                               VerticalAlignment="Center" Margin="0,0,14,0" />
+
+                                                    <WrapPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Border CornerRadius="6" Background="{StaticResource M3SurfaceContainerLowBrush}"
+                                                                Padding="8,2.5" Margin="0,0,8,0">
+                                                            <TextBlock FontSize="11.5" Foreground="{StaticResource M3OnSurfaceVariantBrush}">
+                                                                <Run Text="速度 " /><Run Text="{Binding SpeedText, Mode=OneWay}" Foreground="{StaticResource M3OnSurfaceBrush}" FontWeight="SemiBold" />
+                                                            </TextBlock>
+                                                        </Border>
+                                                        <Border CornerRadius="6" Background="{StaticResource M3SuccessContainerBrush}"
+                                                                Padding="8,2.5">
+                                                            <TextBlock FontSize="11.5" Foreground="{StaticResource M3OnSuccessContainerBrush}">
+                                                                <Run Text="增量复用 " /><Run Text="{Binding ReusedText, Mode=OneWay}" FontWeight="SemiBold" />
+                                                            </TextBlock>
+                                                        </Border>
+                                                    </WrapPanel>
+                                                </Grid>
+
+                                                <!-- Error Banner (shown only when failed) -->
+                                                <Border CornerRadius="10" Margin="0,12,0,0" Padding="12,8"
+                                                        Background="{StaticResource M3DangerContainerBrush}"
+                                                        Visibility="{Binding ErrorMessage, Converter={StaticResource NonEmptyToVis}}">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Path Grid.Column="0" Data="{StaticResource IconAlert}"
+                                                              Fill="{StaticResource M3OnErrorContainerBrush}"
+                                                              Width="15" Height="15" Stretch="Uniform"
+                                                              VerticalAlignment="Top" Margin="0,2,8,0" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding ErrorMessage}" FontSize="12.5"
+                                                                   Foreground="{StaticResource M3OnErrorContainerBrush}"
+                                                                   TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                    </Grid>
+                                                </Border>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </TabItem>
+            </TabControl>
+
+            <!-- Row 3: Subtle Bottom M3 Status Strip -->
+            <Border Grid.Row="3" Margin="0,10,0,0" Padding="2,8,0,0"
+                    BorderBrush="{StaticResource M3DividerBrush}" BorderThickness="0,1,0,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Ellipse Grid.Column="0" Width="7" Height="7" VerticalAlignment="Center" Margin="0,0,8,0">
+                        <Ellipse.Style>
+                            <Style TargetType="Ellipse">
+                                <Setter Property="Fill" Value="{StaticResource M3SuccessBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                                        <Setter Property="Fill" Value="{StaticResource M3PrimaryBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Ellipse.Style>
+                    </Ellipse>
+
+                    <TextBlock Grid.Column="1" Text="{Binding StatusMessage}" FontSize="12"
+                               Foreground="{StaticResource M3OnSurfaceVariantBrush}"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+
+                    <Button Grid.Column="2" Style="{StaticResource M3TextButton}" Height="28" Padding="10,0"
+                            Command="{Binding OpenDataDirCommand}" Margin="10,0,4,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource IconFolder}" Fill="{StaticResource M3PrimaryBrush}"
+                                  Width="13" Height="13" Stretch="Uniform" Margin="0,0,5,0" />
+                            <TextBlock Text="缓存目录" FontSize="12" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button Grid.Column="3" Style="{StaticResource M3TextButton}" Height="28" Padding="10,0"
+                            Command="{Binding OpenOutputRootCommand}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource IconOpenExternal}" Fill="{StaticResource M3PrimaryBrush}"
+                                  Width="13" Height="13" Stretch="Uniform" Margin="0,0,5,0" />
+                            <TextBlock Text="打开输出目录" FontSize="12" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

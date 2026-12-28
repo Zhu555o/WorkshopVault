@@ -108,6 +108,92 @@ public sealed class SettingsAndViewModelTests
         await vm.QueryAsync();
         Assert.Equal(2, vm.SelectedTabIndex);
         Assert.Single(vm.CollectionItems);
+
+        // New M3 UX helpers: ClearQuery, AvailableManifestIds, SwapDiffManifests, DownloadSingleRevision, UseRecentQuery
+        vm.ClearQueryCommand.Execute(null);
+        Assert.Equal("", vm.QueryInput);
+        await vm.UseRecentQueryCommand.ExecuteAsync("2009463077");
+        Assert.Equal("Harmony", vm.ItemTitle);
+        Assert.Equal(2, vm.AvailableManifestIds.Count);
+        vm.DiffBaseManifest = "8001";
+        vm.DiffTargetManifest = "9001";
+        vm.SwapDiffManifestsCommand.Execute(null);
+        Assert.Equal("9001", vm.DiffBaseManifest);
+        Assert.Equal("8001", vm.DiffTargetManifest);
+        vm.SelectedRevision = vm.Revisions[0];
+        vm.DownloadSingleRevisionCommand.Execute(null);
+        Assert.Equal(3, vm.SelectedTabIndex);
+        Assert.Single(vm.DownloadQueue);
+        await Task.Delay(100);
+        Assert.Equal(DownloadTaskState.Completed, vm.DownloadQueue[0].State);
+        Assert.Equal(1, vm.DiffAddedCount);
+        Assert.Equal(1, vm.DiffModifiedCount);
+        Assert.Equal(1, vm.DiffRemovedCount);
+        Assert.True(vm.HasDiffResults);
+
+        // Re-diff failure resets HasDiffResults so stale tonal pills hide and error text is shown.
+        backend.NextError = new WorkshopException(WorkshopErrorKind.NetworkError, "diff timeout");
+        await vm.RunDiffAsync();
+        backend.NextError = null;
+        Assert.False(vm.HasDiffResults);
+        Assert.Equal(0, vm.DiffAddedCount);
+        Assert.Empty(vm.DiffRows);
+        Assert.Contains("diff timeout", vm.DiffSummaryText);
+    }
+
+    [Fact]
+    public async Task MainViewModel_CapsStartupRecentQueries_And_DeduplicatesManifestIds()
+    {
+        var backend = new FakeWorkshopBackend();
+        var item = FakeWorkshopBackend.MakeItem(2009463077, "Harmony", 9001);
+        backend.Items[item.PublishedFileId] = item;
+        backend.Histories[item.PublishedFileId] = new WorkshopHistoryPage(
+            item.PublishedFileId, 9001, item.TimeUpdated, 0, null, 3,
+            [
+                new WorkshopRevision(9001, new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero), 1, "a", "a", true),
+                new WorkshopRevision(9001, new DateTimeOffset(2026, 6, 10, 0, 0, 0, TimeSpan.Zero), 2, "dup", "dup", false),
+                new WorkshopRevision(8001, new DateTimeOffset(2025, 4, 1, 0, 0, 0, TimeSpan.Zero), 3, "b", "b", false)
+            ],
+            DateTimeOffset.UtcNow, false, true, false);
+
+        var manyRecents = Enumerable.Range(1, 15).Select(i => (2009463000 + i).ToString()).ToList();
+        var settings = new AppSettings { OutputDirectory = Path.GetTempPath(), RecentQueries = manyRecents };
+        var store = new SettingsStore(Path.Combine(backend.Options.DataDirectory, "settings.json"));
+        var vm = new MainViewModel(backend, store, settings, new FakeUiServices());
+
+        Assert.Equal(6, vm.RecentQueries.Count);
+
+        vm.QueryInput = "2009463077";
+        await vm.QueryAsync();
+        Assert.Equal(["9001", "8001"], vm.AvailableManifestIds);
+
+        // Reloading history preserves DiffBaseManifest / DiffTargetManifest despite AvailableManifestIds.Clear().
+        vm.DiffBaseManifest = "8001";
+        vm.DiffTargetManifest = "9001";
+        await vm.LoadHistoryAsync(forceRefresh: true, full: true);
+        Assert.Equal("8001", vm.DiffBaseManifest);
+        Assert.Equal("9001", vm.DiffTargetManifest);
+
+        // HasDiffResults resets when loading a new item or starting a re-diff.
+        await vm.RunDiffAsync();
+        Assert.True(vm.HasDiffResults);
+        var item2 = FakeWorkshopBackend.MakeItem(818773962, "HugsLib", 7001);
+        backend.Items[item2.PublishedFileId] = item2;
+        backend.Histories[item2.PublishedFileId] = new WorkshopHistoryPage(
+            item2.PublishedFileId, 7001, item2.TimeUpdated, 0, null, 1,
+            [new WorkshopRevision(7001, DateTimeOffset.UtcNow, 1, "init", "init", true)],
+            DateTimeOffset.UtcNow, false, true, false);
+        vm.QueryInput = "818773962";
+        await vm.QueryAsync();
+        Assert.False(vm.HasDiffResults);
+
+        // QueryCommand is disabled while IsBusy is true.
+        Assert.True(vm.QueryCommand.CanExecute(null));
+        vm.IsBusy = true;
+        Assert.False(vm.QueryCommand.CanExecute(null));
+        Assert.False(vm.UseRecentQueryCommand.CanExecute("818773962"));
+        vm.IsBusy = false;
+        Assert.True(vm.QueryCommand.CanExecute(null));
     }
 
     [Fact]

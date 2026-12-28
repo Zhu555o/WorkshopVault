@@ -35,6 +35,11 @@ public sealed class MainViewModel : ObservableObject
     private string _diffTargetManifest = "";
     private string _diffFilterText = "";
     private string _diffSummaryText = "选择或输入两个 Manifest ID 后点击“开始对比”";
+    private int _diffAddedCount;
+    private int _diffModifiedCount;
+    private int _diffRemovedCount;
+    private string _diffEstimatedBytesText = "—";
+    private bool _hasDiffResults;
     private List<DiffRow> _allDiffRows = [];
     private bool _isDiffBusy;
 
@@ -66,25 +71,38 @@ public sealed class MainViewModel : ObservableObject
         _queueGate = new SemaphoreSlim(_settings.ConcurrentDownloads, _settings.ConcurrentDownloads);
 
         Revisions = [];
+        AvailableManifestIds = [];
+        RecentQueries = new ObservableCollection<string>(_settings.RecentQueries.Take(6));
         DiffRows = [];
         CollectionItems = [];
         DownloadQueue = [];
+        DownloadQueue.CollectionChanged += (_, _) => OnPropertyChanged(nameof(DownloadQueueCount));
 
-        QueryCommand = new AsyncRelayCommand(QueryAsync, onError: ex => HandleError("查询失败", ex));
+        QueryCommand = new AsyncRelayCommand(QueryAsync, () => !IsBusy, ex => HandleError("查询失败", ex));
+        ClearQueryCommand = new RelayCommand(() => QueryInput = "");
+        UseRecentQueryCommand = new AsyncRelayCommand(async p => { if (p is string q && !string.IsNullOrWhiteSpace(q)) { QueryInput = q; await QueryAsync(); } }, _ => !IsBusy, ex => HandleError("查询失败", ex));
         FetchAllHistoryCommand = new AsyncRelayCommand(() => LoadHistoryAsync(forceRefresh: false, full: true), () => HasCurrentItem, ex => HandleError("加载历史版本失败", ex));
         RefreshHistoryCommand = new AsyncRelayCommand(() => LoadHistoryAsync(forceRefresh: true, full: true), () => HasCurrentItem, ex => HandleError("刷新历史版本失败", ex));
         ExportHistoryCommand = new RelayCommand(ExportHistoryJson, () => _allRevisions.Count > 0);
         DownloadSelectedRevisionsCommand = new RelayCommand(EnqueueSelectedRevisions, () => HasCurrentItem);
+        DownloadSingleRevisionCommand = new RelayCommand(EnqueueSingleRevision, () => HasCurrentItem && _selectedRevision != null);
         CompareSelectedRevisionsCommand = new AsyncRelayCommand(CompareSelectedTwoAsync, () => HasCurrentItem, ex => HandleError("差异对比失败", ex));
         VerifyLocalDirCommand = new AsyncRelayCommand(VerifySelectedRevisionAsync, () => HasCurrentItem, ex => HandleError("校验失败", ex));
         BrowseOutputDirCommand = new RelayCommand(BrowseOutputDirectory);
         CopyItemIdCommand = new RelayCommand(() => { if (_currentItem != null) { _ui.CopyText(_currentItem.PublishedFileId.ToString()); StatusMessage = "已复制物品 ID"; } }, () => HasCurrentItem);
         CopyManifestCommand = new RelayCommand(() => { if (_currentItem?.HasDepotManifest == true) { _ui.CopyText(_currentItem.HContentFile.ToString()); StatusMessage = "已复制最新 Manifest ID"; } }, () => _currentItem?.HasDepotManifest == true);
+        CopySelectedManifestCommand = new RelayCommand(() => { if (_selectedRevision?.HasManifest == true) { _ui.CopyText(_selectedRevision.ManifestId.ToString()); StatusMessage = "已复制所选版本 Manifest ID"; } }, () => _selectedRevision?.HasManifest == true);
         OpenItemUrlCommand = new RelayCommand(() => { if (_currentItem != null) _ui.OpenUrl(Format.WorkshopUrl(_currentItem.PublishedFileId)); }, () => HasCurrentItem);
         SelectAllRevisionsCommand = new RelayCommand(() => { foreach (var r in Revisions) r.IsSelected = true; });
         ClearRevisionSelectionCommand = new RelayCommand(() => { foreach (var r in _allRevisions) r.IsSelected = false; });
 
         RunDiffCommand = new AsyncRelayCommand(RunDiffAsync, () => HasCurrentItem || WorkshopUrlParser.TryParseId(_queryInput, out _), ex => HandleError("差异对比失败", ex));
+        SwapDiffManifestsCommand = new RelayCommand(() =>
+        {
+            var prev = DiffBaseManifest;
+            DiffBaseManifest = DiffTargetManifest;
+            DiffTargetManifest = prev;
+        });
 
         LoadCollectionCommand = new AsyncRelayCommand(LoadCollectionFromInputAsync, onError: ex => HandleError("加载合集失败", ex));
         InspectCollectionItemCommand = new AsyncRelayCommand(async p => { if (p is CollectionItemRow row) await InspectItemAsync(row.ItemId); }, onError: ex => HandleError("查询失败", ex));
@@ -109,24 +127,33 @@ public sealed class MainViewModel : ObservableObject
     public AppSettings Settings => _settings;
 
     public ObservableCollection<RevisionRow> Revisions { get; }
+    public ObservableCollection<string> AvailableManifestIds { get; }
+    public ObservableCollection<string> RecentQueries { get; }
     public ObservableCollection<DiffRow> DiffRows { get; }
     public ObservableCollection<CollectionItemRow> CollectionItems { get; }
     public ObservableCollection<DownloadTaskRow> DownloadQueue { get; }
 
+    public int DownloadQueueCount => DownloadQueue.Count;
+
     public AsyncRelayCommand QueryCommand { get; }
+    public RelayCommand ClearQueryCommand { get; }
+    public AsyncRelayCommand UseRecentQueryCommand { get; }
     public AsyncRelayCommand FetchAllHistoryCommand { get; }
     public AsyncRelayCommand RefreshHistoryCommand { get; }
     public RelayCommand ExportHistoryCommand { get; }
     public RelayCommand DownloadSelectedRevisionsCommand { get; }
+    public RelayCommand DownloadSingleRevisionCommand { get; }
     public AsyncRelayCommand CompareSelectedRevisionsCommand { get; }
     public AsyncRelayCommand VerifyLocalDirCommand { get; }
     public RelayCommand BrowseOutputDirCommand { get; }
     public RelayCommand CopyItemIdCommand { get; }
     public RelayCommand CopyManifestCommand { get; }
+    public RelayCommand CopySelectedManifestCommand { get; }
     public RelayCommand OpenItemUrlCommand { get; }
     public RelayCommand SelectAllRevisionsCommand { get; }
     public RelayCommand ClearRevisionSelectionCommand { get; }
     public AsyncRelayCommand RunDiffCommand { get; }
+    public RelayCommand SwapDiffManifestsCommand { get; }
     public AsyncRelayCommand LoadCollectionCommand { get; }
     public AsyncRelayCommand InspectCollectionItemCommand { get; }
     public RelayCommand EnqueueCollectionSelectedCommand { get; }
@@ -154,7 +181,12 @@ public sealed class MainViewModel : ObservableObject
     public bool IsBusy
     {
         get => _isBusy;
-        set => SetProperty(ref _isBusy, value);
+        set
+        {
+            if (!SetProperty(ref _isBusy, value)) return;
+            QueryCommand.RaiseCanExecuteChanged();
+            UseRecentQueryCommand.RaiseCanExecuteChanged();
+        }
     }
 
     public string StatusMessage
@@ -181,6 +213,7 @@ public sealed class MainViewModel : ObservableObject
         private set
         {
             if (!SetProperty(ref _currentItem, value)) return;
+            HasDiffResults = false;
             OnPropertyChanged(nameof(HasCurrentItem));
             OnPropertyChanged(nameof(ItemTitle));
             OnPropertyChanged(nameof(ItemAppIdText));
@@ -230,9 +263,16 @@ public sealed class MainViewModel : ObservableObject
         set
         {
             if (SetProperty(ref _selectedRevision, value))
+            {
                 OnPropertyChanged(nameof(SelectedChangelogText));
+                OnPropertyChanged(nameof(SelectedRevisionManifestText));
+                DownloadSingleRevisionCommand.RaiseCanExecuteChanged();
+                CopySelectedManifestCommand.RaiseCanExecuteChanged();
+            }
         }
     }
+
+    public string SelectedRevisionManifestText => _selectedRevision == null ? "—" : _selectedRevision.ManifestText;
 
     public string SelectedChangelogText => _selectedRevision == null
         ? "在列表中点击任意版本查看完整更新说明（已自动去除 BBCode 标记）。"
@@ -272,6 +312,36 @@ public sealed class MainViewModel : ObservableObject
     {
         get => _diffSummaryText;
         set => SetProperty(ref _diffSummaryText, value);
+    }
+
+    public int DiffAddedCount
+    {
+        get => _diffAddedCount;
+        private set => SetProperty(ref _diffAddedCount, value);
+    }
+
+    public int DiffModifiedCount
+    {
+        get => _diffModifiedCount;
+        private set => SetProperty(ref _diffModifiedCount, value);
+    }
+
+    public int DiffRemovedCount
+    {
+        get => _diffRemovedCount;
+        private set => SetProperty(ref _diffRemovedCount, value);
+    }
+
+    public string DiffEstimatedBytesText
+    {
+        get => _diffEstimatedBytesText;
+        private set => SetProperty(ref _diffEstimatedBytesText, value);
+    }
+
+    public bool HasDiffResults
+    {
+        get => _hasDiffResults;
+        private set => SetProperty(ref _hasDiffResults, value);
     }
 
     public bool IsDiffBusy
@@ -406,6 +476,7 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             _settings.PushRecentQuery(_queryInput.Trim());
+            SyncRecentQueries();
             try { _settingsStore.Save(_settings); }
             catch (Exception saveEx) { StatusMessage = $"警告：保存最近查询失败（{saveEx.Message}）"; }
 
@@ -486,6 +557,15 @@ public sealed class MainViewModel : ObservableObject
         }
 
         _allRevisions = page.Rows.Select((r, i) => new RevisionRow(i + 1, r)).ToList();
+        var savedBase = DiffBaseManifest;
+        var savedTarget = DiffTargetManifest;
+        AvailableManifestIds.Clear();
+        foreach (var id in _allRevisions.Where(x => x.HasManifest).Select(x => x.ManifestId.ToString()).Distinct())
+            AvailableManifestIds.Add(id);
+        _diffBaseManifest = savedBase;
+        _diffTargetManifest = savedTarget;
+        OnPropertyChanged(nameof(DiffBaseManifest));
+        OnPropertyChanged(nameof(DiffTargetManifest));
         ApplyHistoryFilter();
         SelectedRevision = Revisions.FirstOrDefault();
         ExportHistoryCommand.RaiseCanExecuteChanged();
@@ -581,6 +661,27 @@ public sealed class MainViewModel : ObservableObject
         SelectedTabIndex = 3;
     }
 
+    private void EnqueueSingleRevision()
+    {
+        if (_currentItem == null || _selectedRevision == null) return;
+        if (_currentItem.HasDepotManifest && !_selectedRevision.HasManifest)
+        {
+            _ui.ShowMessage("无法下载", "所选版本没有有效的 Manifest ID。");
+            return;
+        }
+        var manifest = _currentItem.IsLegacyUgc ? (ulong?)null : _selectedRevision.ManifestId;
+        EnqueueSingle(_currentItem, manifest, _selectedRevision.UpdatedAt);
+        StatusMessage = $"已将版本 {_selectedRevision.ManifestText} 加入下载队列";
+        SelectedTabIndex = 3;
+    }
+
+    private void SyncRecentQueries()
+    {
+        RecentQueries.Clear();
+        foreach (var q in _settings.RecentQueries.Take(6))
+            RecentQueries.Add(q);
+    }
+
     public async Task CompareSelectedTwoAsync()
     {
         if (_currentItem == null) return;
@@ -617,6 +718,7 @@ public sealed class MainViewModel : ObservableObject
         }
 
         IsDiffBusy = true;
+        HasDiffResults = false;
         DiffSummaryText = "正在拉取清单并计算差异…";
         try
         {
@@ -624,11 +726,23 @@ public sealed class MainViewModel : ObservableObject
             var delta = await _backend.CompareManifestsAsync(itemId, baseId, targetId);
             _allDiffRows = delta.Paths.Select(Cli.DiffPath.Parse).Select(d => new DiffRow(d.Kind, d.Path)).ToList();
             ApplyDiffFilter();
+            DiffAddedCount = delta.Added;
+            DiffModifiedCount = delta.Modified;
+            DiffRemovedCount = delta.Removed;
+            DiffEstimatedBytesText = Format.Bytes(delta.EstimatedDownloadBytes);
+            HasDiffResults = true;
             DiffSummaryText = $"新增 {delta.Added}  |  修改 {delta.Modified}  |  删除 {delta.Removed}  |  预计下载增量 {Format.Bytes(delta.EstimatedDownloadBytes)}{(delta.PathsTruncated ? "（路径已截断）" : "")}";
             StatusMessage = $"差异对比完成：+{delta.Added} ~{delta.Modified} -{delta.Removed}";
         }
         catch (Exception ex)
         {
+            _allDiffRows = [];
+            DiffRows.Clear();
+            DiffAddedCount = 0;
+            DiffModifiedCount = 0;
+            DiffRemovedCount = 0;
+            DiffEstimatedBytesText = "—";
+            HasDiffResults = false;
             DiffSummaryText = "差异对比失败：" + ex.Message;
             HandleError("差异对比失败", ex);
         }
@@ -929,10 +1043,12 @@ public sealed class MainViewModel : ObservableObject
         RefreshHistoryCommand.RaiseCanExecuteChanged();
         ExportHistoryCommand.RaiseCanExecuteChanged();
         DownloadSelectedRevisionsCommand.RaiseCanExecuteChanged();
+        DownloadSingleRevisionCommand.RaiseCanExecuteChanged();
         CompareSelectedRevisionsCommand.RaiseCanExecuteChanged();
         VerifyLocalDirCommand.RaiseCanExecuteChanged();
         CopyItemIdCommand.RaiseCanExecuteChanged();
         CopyManifestCommand.RaiseCanExecuteChanged();
+        CopySelectedManifestCommand.RaiseCanExecuteChanged();
         OpenItemUrlCommand.RaiseCanExecuteChanged();
         RunDiffCommand.RaiseCanExecuteChanged();
     }
