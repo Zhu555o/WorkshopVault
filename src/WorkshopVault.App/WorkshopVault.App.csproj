@@ -8,6 +8,7 @@
     <RootNamespace>WorkshopVault.App</RootNamespace>
     <StartupObject>WorkshopVault.App.Program</StartupObject>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\WorkshopVault.ico</ApplicationIcon>
     <Product>WorkshopVault</Product>
     <Description>Steam Workshop version vault: history, diff, pinned-manifest downloads and verification (GUI + CLI).</Description>
     <SatelliteResourceLanguages>en;zh-Hans</SatelliteResourceLanguages>
@@ -50,6 +51,7 @@
   <ItemGroup>
     <EmbeddedResource Include="..\..\LICENSE" LogicalName="WorkshopVault.Notices.LICENSE.txt" Link="Notices\LICENSE.txt" />
     <EmbeddedResource Include="..\..\notices\*.txt" LogicalName="WorkshopVault.Notices.%(Filename)%(Extension)" Link="Notices\%(Filename)%(Extension)" />
+    <Resource Include="Assets\WorkshopVault.ico" />
   </ItemGroup>
 
   <ItemGroup>

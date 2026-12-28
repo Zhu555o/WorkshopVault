@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:gui="clr-namespace:WorkshopVault.App.Gui"
         Title="WorkshopVault — Steam 创意工坊版本库"
+        Icon="pack://application:,,,/Assets/WorkshopVault.ico"
         Width="1280" Height="820"
         MinWidth="1024" MinHeight="680"
         WindowStartupLocation="CenterScreen"

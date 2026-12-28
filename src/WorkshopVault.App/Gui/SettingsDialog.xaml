@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:gui="clr-namespace:WorkshopVault.App.Gui"
         Title="设置与许可证"
+        Icon="pack://application:,,,/Assets/WorkshopVault.ico"
         Width="720" Height="710"
         MinWidth="620" MinHeight="560"
         ResizeMode="CanResizeWithGrip"

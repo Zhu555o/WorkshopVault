@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:gui="clr-namespace:WorkshopVault.App.Gui"
         Title="登录 Steam 账号"
+        Icon="pack://application:,,,/Assets/WorkshopVault.ico"
         Width="480" Height="600"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner"
