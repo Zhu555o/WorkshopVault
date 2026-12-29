@@ -72,9 +72,9 @@ WorkshopVault/
 │       ├── Program.cs              # 独立 CLI 宿主（拒绝 --gui，嵌入 notices/*）
 │       └── WorkshopVault.Cli.csproj
 └── tests/
-    ├── WorkshopVault.Tests/        # 81 项 Core 单元、环回 HTTP、并发压测与回归测试
+    ├── WorkshopVault.Tests/        # 83 项 Core 单元、环回 HTTP、并发压测与回归测试
     │   ├── CoreRegressionTests.cs  # 3 项实网缺陷回归（旧版 UGC 路由、进度单调性、CM 重试）
-    │   └── PlatformCredentialStoreTests.cs # 10 项跨平台凭据后端与 XDG/macOS 路径测试
+    │   └── PlatformCredentialStoreTests.cs # 12 项跨平台凭据后端与 XDG/macOS 路径测试
     ├── WorkshopVault.App.Tests/    # 30 项 CLI、设置、关于元数据/HTTPS 校验、ViewModel 与路由测试
     └── WorkshopVault.Cli.Tests/    # 5 项跨平台 CLI 进程级冒烟测试（--version/--help/--licenses/status --json/--gui）
         └── CliExecutableSmokeTests.cs
@@ -146,7 +146,7 @@ WorkshopVault/
 # 1. 构建（在受限并行/沙箱环境下建议加 -m:1 -nodeReuse:false）
 dotnet build WorkshopVault.sln -v minimal
 
-# 2. 运行全部 116 项测试（81 Core + 30 App + 5 CLI）
+# 2. 运行全部 118 项测试（83 Core + 30 App + 5 CLI）
 # 注意：如果本机环境变量设置了 http_proxy 拦截 localhost，环回测试会报 HTTP 400，需绕过代理或清除 http_proxy
 dotnet test WorkshopVault.sln --no-build --verbosity minimal
 

@@ -9,7 +9,7 @@
 >
 > 本项目的大部分代码与文档（包括通用化 SteamKit2 引擎重构、鉴权与会话状态机、纯 WPF Material Design 3 桌面界面、CLI、自动化测试套件及文档）由人工智能助手 **Antigravity**（Google DeepMind / Gemini 多智能体协作）在人类指导下编写与多轮独立审查完成。
 >
-> - 当前 **116 项自动化单元、本机环回与 CLI 冒烟测试** 均已离线通过（Core 81 + App 30 + CLI 5），桌面界面已通过合成数据实拍视觉核验，且已完成真实 Steam 创意工坊的**匿名态实网端到端验证**（覆盖 Harmony 历史/搜索/对比/增量复用下载/校验、100+ 项大型合集、批量并发下载及旧版 `file_url` UGC 下载）。
+> - 当前 **118 项自动化单元、本机环回与 CLI 冒烟测试** 均已离线通过（Core 83 + App 30 + CLI 5），桌面界面已通过合成数据实拍视觉核验，且已完成真实 Steam 创意工坊的**匿名态实网端到端验证**（覆盖 Harmony 历史/搜索/对比/增量复用下载/校验、100+ 项大型合集、批量并发下载及旧版 `file_url` UGC 下载）。
 > - **登录态端到端验证（真实 Steam 账号、Steam Guard、DPAPI 持久化及私有/好友可见物品）与 Linux/macOS 密钥守护进程实机验证仍需使用真实账号与主机人工执行。**
 > - 使用前请自行审阅源码、核对 Release 的 SHA-256 校验值，并自行评估 Steam 账号凭据与下载产物的安全风险。
 
@@ -98,7 +98,7 @@ WorkshopVault.exe collection https://steamcommunity.com/sharedfiles/filedetails/
 需要 Windows x64 环境与 **.NET 10 SDK**。
 
 ```powershell
-# 构建并运行全部 116 项测试（Core 81 + App 30 + CLI 5）
+# 构建并运行全部 118 项测试（Core 83 + App 30 + CLI 5）
 dotnet build WorkshopVault.sln
 dotnet test WorkshopVault.sln
 
@@ -115,7 +115,7 @@ dotnet publish src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release -r osx-
 ## 贡献者与致谢
 
 - **[Zhu555o](https://github.com/Zhu555o)** — 项目负责人、产品决策、协议选择与版本发布。
-- **Antigravity（Google DeepMind AI 助手）** — AI 联合创作者与多智能体工程协作（RSC 下载引擎抽离与通用化重构、Steam 鉴权与会话状态机、跨平台凭据后端与纯 CLI、纯 WPF Material Design 3 界面重绘、CI/CD 工作流、116 项测试套件、匿名态实网 E2E 与多轮独立代码及视觉审查、文档编写）。
+- **Antigravity（Google DeepMind AI 助手）** — AI 联合创作者与多智能体工程协作（RSC 下载引擎抽离与通用化重构、Steam 鉴权与会话状态机、跨平台凭据后端与纯 CLI、纯 WPF Material Design 3 界面重绘、CI/CD 工作流、118 项测试套件、匿名态实网 E2E 与多轮独立代码及视觉审查、文档编写）。
 - **上游与第三方致谢**：
   - **Touman Lin** — 原 [RimArcho](https://github.com/ToumanLin/RimArcho/tree/master/connector) Steam Connector（`connector/`，MIT 许可证），原声明完整保留于 [`notices/rimarcho-mit.txt`](notices/rimarcho-mit.txt)。
   - **SteamKit2 贡献者** — [SteamKit2 3.5.0](https://github.com/SteamRE/SteamKit)（GNU LGPL 2.1）。

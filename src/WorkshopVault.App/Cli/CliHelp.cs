@@ -19,7 +19,7 @@ internal static class CliHelp
           verify  <id-or-url> --manifest M --dir D   Verify local directory against a manifest
           collection <id-or-url>                     List (or --download) all items in a collection
           login [--qr | --username U] [--remember]   Sign in to Steam (QR or credentials + Steam Guard)
-          logout                                     Clear saved DPAPI login and disconnect
+          logout                                     Clear saved login from OS credential store and disconnect
           status                                     Show saved login & local configuration
 
         Global options:
@@ -50,7 +50,7 @@ internal static class CliHelp
         "compare" or "diff" => "Usage: WorkshopVault compare <id-or-url> --base <manifest> --target <manifest> [--max-paths N] [--appid <id>]",
         "verify" => "Usage: WorkshopVault verify <id-or-url> --manifest <id> --dir <path> [--check-extra] [--appid <id>]",
         "collection" => "Usage: WorkshopVault collection <id-or-url> [--download --out <dir> --template <tpl> --basis <dir> --no-sidecar --appid <id>]",
-        "login" => "Usage: WorkshopVault login [--qr | --username <user>] [--remember]\n--remember saves the Steam refresh token protected by Windows DPAPI (CurrentUser).",
+        "login" => "Usage: WorkshopVault login [--qr | --username <user>] [--remember]\n--remember saves the Steam refresh token in the OS credential store (Windows DPAPI / Linux Secret Service / macOS Keychain).",
         _ => Main
     };
 }

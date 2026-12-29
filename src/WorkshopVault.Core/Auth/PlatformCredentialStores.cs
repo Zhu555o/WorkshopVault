@@ -59,37 +59,60 @@ public sealed class SystemProcessRunner : ISecretProcessRunner
         using var process = new Process { StartInfo = startInfo };
         process.Start();
 
+        var effectiveTimeout = timeout ?? DefaultTimeout;
+        var timeoutMs = (int)Math.Clamp(effectiveTimeout.TotalMilliseconds, 100, int.MaxValue);
+        using var timeoutCts = new CancellationTokenSource();
+
         var stdoutTask = process.StandardOutput.ReadToEndAsync();
         var stderrTask = process.StandardError.ReadToEndAsync();
+        var stdinWriter = process.StandardInput;
+        var stdinTask = Task.Run(() =>
+        {
+            try
+            {
+                if (standardInput != null)
+                {
+                    stdinWriter.Write(standardInput);
+                    stdinWriter.Flush();
+                }
+            }
+            catch (IOException)
+            {
+                // Process may exit early on error before draining stdin; still collect exit code & stderr.
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                try { stdinWriter.Close(); }
+                catch (IOException) { }
+                catch (ObjectDisposedException) { }
+            }
+        });
 
-        try
-        {
-            if (standardInput != null)
-                process.StandardInput.Write(standardInput);
-        }
-        catch (IOException)
-        {
-            // Process may exit early on error before draining stdin; still collect exit code & stderr.
-        }
-        finally
-        {
-            try { process.StandardInput.Close(); }
-            catch (IOException) { }
-            catch (ObjectDisposedException) { }
-        }
-
-        var effectiveTimeout = timeout ?? DefaultTimeout;
-        if (!process.WaitForExit((int)Math.Clamp(effectiveTimeout.TotalMilliseconds, 100, int.MaxValue)))
+        var workTask = Task.WhenAll(stdinTask, stdoutTask, stderrTask, process.WaitForExitAsync());
+        var delayTask = Task.Delay(timeoutMs, timeoutCts.Token);
+        var completed = Task.WhenAny(workTask, delayTask).GetAwaiter().GetResult();
+        if (completed != workTask)
         {
             try { process.Kill(entireProcessTree: true); } catch { }
+            _ = workTask.ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
             throw new WorkshopException(
                 WorkshopErrorKind.Timeout,
                 $"Credential helper '{Path.GetFileName(fileName)}' timed out after {effectiveTimeout.TotalSeconds:0}s.");
         }
 
-        var stdout = stdoutTask.GetAwaiter().GetResult();
-        var stderr = stderrTask.GetAwaiter().GetResult();
-        return new ProcessCommandResult(process.ExitCode, stdout, stderr);
+        timeoutCts.Cancel();
+        workTask.GetAwaiter().GetResult();
+        return new ProcessCommandResult(
+            process.ExitCode,
+            stdoutTask.GetAwaiter().GetResult(),
+            stderrTask.GetAwaiter().GetResult());
     }
 }
 
@@ -157,10 +180,30 @@ internal static class CredentialPayloadCodec
     public static string SanitizeToolError(string? stderr, CredentialRecord? secretToScrub = null, string? hexPayloadToScrub = null)
     {
         var text = (stderr ?? string.Empty).Trim();
-        if (secretToScrub != null)
+        if (secretToScrub != null && !string.IsNullOrEmpty(secretToScrub.RefreshToken))
         {
-            if (!string.IsNullOrEmpty(secretToScrub.RefreshToken))
-                text = text.Replace(secretToScrub.RefreshToken, "<redacted>", StringComparison.Ordinal);
+            var token = secretToScrub.RefreshToken;
+            text = text.Replace(token, "<redacted>", StringComparison.Ordinal);
+
+            var jsonSerialized = JsonSerializer.Serialize(token);
+            if (jsonSerialized.Length >= 2)
+            {
+                var jsonEscaped = jsonSerialized[1..^1];
+                if (!string.IsNullOrEmpty(jsonEscaped) && !string.Equals(jsonEscaped, token, StringComparison.Ordinal))
+                    text = text.Replace(jsonEscaped, "<redacted>", StringComparison.Ordinal);
+            }
+
+            var tokenBytes = Utf8NoBom.GetBytes(token);
+            try
+            {
+                var tokenHex = Convert.ToHexString(tokenBytes);
+                if (!string.IsNullOrEmpty(tokenHex))
+                    text = text.Replace(tokenHex, "<redacted>", StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(tokenBytes);
+            }
         }
         if (!string.IsNullOrEmpty(hexPayloadToScrub))
             text = text.Replace(hexPayloadToScrub, "<redacted>", StringComparison.OrdinalIgnoreCase);
@@ -199,6 +242,8 @@ internal static class CredentialPayloadCodec
         var full = Path.GetFullPath(filePath);
         var dir = Path.GetDirectoryName(full) ?? Path.GetTempPath();
         var trimmed = dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (trimmed.Length == 0 || string.Equals(dir, Path.GetPathRoot(full), StringComparison.OrdinalIgnoreCase))
+            return Path.Combine(dir, ".wv-login.lock");
         return trimmed + ".wv-login.lock";
     }
 

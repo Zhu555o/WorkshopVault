@@ -1460,7 +1460,9 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                 {
                     _connectedTcs = connectedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     _phase = ConnectionPhase.Connecting;
-                    // Suppress stale non-user-initiated disconnects only if a prior connection is still draining.
+                    // Suppress stale non-user-initiated disconnects while a prior connection is still draining.
+                    // Immediate disconnect retry covers initial connects (hadPriorConnection == false) and
+                    // subsequent attempts after HandleDisconnected(false) clears _expectingDisconnect.
                     _expectingDisconnect = hadPriorConnection;
                 }
 

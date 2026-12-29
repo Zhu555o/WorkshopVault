@@ -1316,9 +1316,15 @@
         <Setter Property="Foreground" Value="{StaticResource M3PrimaryBrush}" />
         <Setter Property="TextDecorations" Value="None" />
         <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
                 <Setter Property="Foreground" Value="{StaticResource M3PrimaryHoverBrush}" />
+                <Setter Property="TextDecorations" Value="Underline" />
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter Property="Foreground" Value="{StaticResource M3PrimaryHoverBrush}" />
+                <Setter Property="Background" Value="{StaticResource M3PrimaryContainerBrush}" />
                 <Setter Property="TextDecorations" Value="Underline" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">

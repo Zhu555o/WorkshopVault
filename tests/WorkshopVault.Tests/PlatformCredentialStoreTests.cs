@@ -332,4 +332,40 @@ public sealed class PlatformCredentialStoreTests : IDisposable
         Assert.Throws<ArgumentException>(() => new MacKeychainCredentialStore("svc", "bad\racct"));
         Assert.Throws<ArgumentException>(() => new MacKeychainCredentialStore("svc", "bad\0acct"));
     }
+
+    [Fact]
+    public void SanitizeToolError_ScrubsRawJsonEscapedAndHexEncodedRefreshToken()
+    {
+        var token = "tok+\"slash\\end";
+        var creds = new CredentialRecord("alice", token);
+        var jsonEscaped = JsonSerializer.Serialize(token)[1..^1];
+        var upperHex = Convert.ToHexString(Encoding.UTF8.GetBytes(token));
+        var lowerHex = upperHex.ToLowerInvariant();
+        var fullHex = Convert.ToHexString(Encoding.UTF8.GetBytes("{\"AccountName\":\"alice\"}"));
+
+        var stderr = $"err raw={token} json={jsonEscaped} hexU={upperHex} hexL={lowerHex} full={fullHex}";
+        var sanitized = CredentialPayloadCodec.SanitizeToolError(stderr, creds, fullHex);
+
+        Assert.DoesNotContain(token, sanitized, StringComparison.Ordinal);
+        Assert.DoesNotContain(jsonEscaped, sanitized, StringComparison.Ordinal);
+        Assert.DoesNotContain(upperHex, sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(fullHex, sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("err raw=<redacted> json=<redacted> hexU=<redacted> hexL=<redacted> full=<redacted>", sanitized, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SiblingLockPathFor_HandlesNormalAndRootPaths()
+    {
+        var normalFile = Path.Combine(_root.FullName, "accounts", "steam-login-v1.dpapi");
+        Assert.Equal(
+            Path.Combine(_root.FullName, "accounts") + ".wv-login.lock",
+            CredentialPayloadCodec.SiblingLockPathFor(normalFile));
+
+        var rootDir = Path.GetPathRoot(Path.GetFullPath(_root.FullName))!;
+        var rootFile = Path.Combine(rootDir, "steam-login-v1.dpapi");
+        var rootLock = CredentialPayloadCodec.SiblingLockPathFor(rootFile);
+        Assert.NotNull(rootLock);
+        Assert.Equal(Path.Combine(rootDir, ".wv-login.lock"), rootLock);
+        Assert.True(Path.IsPathFullyQualified(rootLock!));
+    }
 }

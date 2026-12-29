@@ -9,7 +9,7 @@ A standalone Windows Steam Workshop historical version browser, manifest diff vi
 >
 > Substantial portions of this repository — including the generalized SteamKit2 engine refactoring, authentication/session state machine, WPF Material Design 3 desktop UI, CLI, automated test suite, and documentation — were authored and reviewed with AI assistance (**Antigravity** / Gemini multi-agent swarm) under human direction.
 >
-> - All **116 automated unit/loopback/CLI smoke tests** pass offline (81 Core + 30 App + 5 CLI), desktop layouts were verified against synthetic renders, and **anonymous live E2E tests** against real Steam Workshop passed (covering Harmony history/search/diff/delta-reuse download/verify, 100+ item collections, batch downloads, and legacy `file_url` UGC downloads).
+> - All **118 automated unit/loopback/CLI smoke tests** pass offline (83 Core + 30 App + 5 CLI), desktop layouts were verified against synthetic renders, and **anonymous live E2E tests** against real Steam Workshop passed (covering Harmony history/search/diff/delta-reuse download/verify, 100+ item collections, batch downloads, and legacy `file_url` UGC downloads).
 > - **Authenticated live end-to-end validation (real Steam accounts, Steam Guard, DPAPI persistence, and private/friends-only items) as well as live Linux/macOS keyring daemon tests still require manual runs on real hosts.**
 > - Please review the source code, verify release SHA-256 checksums, and use Steam account credentials and downloaded artifacts at your own discretion.
 
@@ -98,7 +98,7 @@ WorkshopVault.exe collection https://steamcommunity.com/sharedfiles/filedetails/
 Requires the **.NET 10 SDK** on Windows x64.
 
 ```powershell
-# Build & test everything (116 tests: 81 Core + 30 App + 5 CLI)
+# Build & test everything (118 tests: 83 Core + 30 App + 5 CLI)
 dotnet build WorkshopVault.sln
 dotnet test WorkshopVault.sln
 
@@ -115,7 +115,7 @@ See [docs/HANDOVER.md](docs/HANDOVER.md) for architecture details, concurrency i
 ## Contributors & Acknowledgments
 
 - **[Zhu555o](https://github.com/Zhu555o)** — Project Lead, Product Direction, Licensing & Release Management.
-- **Antigravity (Google DeepMind AI Assistant)** — AI Co-Author & Multi-Agent Engineering Swarm (RSC engine extraction & generalization, authentication/session state machine, cross-platform credential stores & headless CLI, pure-WPF Material Design 3 UI redesign, CI/CD workflow, 116-test suite, live anonymous E2E & multi-round independent code/visual review, documentation).
+- **Antigravity (Google DeepMind AI Assistant)** — AI Co-Author & Multi-Agent Engineering Swarm (RSC engine extraction & generalization, authentication/session state machine, cross-platform credential stores & headless CLI, pure-WPF Material Design 3 UI redesign, CI/CD workflow, 118-test suite, live anonymous E2E & multi-round independent code/visual review, documentation).
 - **Upstream & Third-Party Credits**:
   - **Touman Lin** — Original [RimArcho](https://github.com/ToumanLin/RimArcho/tree/master/connector) Steam Connector (`connector/`, MIT License), preserved in [`notices/rimarcho-mit.txt`](notices/rimarcho-mit.txt).
   - **SteamKit2 Contributors** — [SteamKit2 3.5.0](https://github.com/SteamRE/SteamKit) (GNU LGPL 2.1).
