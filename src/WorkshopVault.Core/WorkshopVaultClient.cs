@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using SteamKit2;
 using SteamKit2.CDN;
+using SteamKit2.Discovery;
 using SteamKit2.Internal;
 using WorkshopVault.Core.Auth;
 using WorkshopVault.Core.Engine;
@@ -409,7 +410,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
 
         var details = await GetDetailsAsync(publishedFileId, ct);
         EnsureItemAccessible(details);
-        if (!details.HasDepotManifest)
+        if (!details.HasDepotManifest || details.IsLegacyUgc)
             throw new WorkshopException(
                 WorkshopErrorKind.LegacyNoUrl,
                 "Manifest comparison is not supported for legacy non-depot UGC items.",
@@ -486,15 +487,8 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             EnsureItemAccessible(details);
             var appId = ResolveAppId(details, req.AppIdOverride);
 
-            if (details.IsLegacyUgc)
+            if (TryValidateLegacyDownload(details, req.ManifestId))
             {
-                if (req.ManifestId.HasValue && req.ManifestId.Value != 0)
-                    throw new WorkshopException(
-                        WorkshopErrorKind.PurgedOrUnavailableManifest,
-                        "Legacy non-depot Workshop items do not support pinned historical manifest IDs.",
-                        publishedFileId: req.PublishedFileId,
-                        manifestId: req.ManifestId);
-
                 var legacyResult = await DownloadLegacyItemAsync(req, details, appId, progress, ct);
                 results[i] = legacyResult;
                 continue;
@@ -702,10 +696,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                     if (partial.ResumeSources.Length > 0)
                         reuseFolders.AddRange(partial.ResumeSources);
 
-                    long bytesWritten = 0;
-                    long bytesReused = 0;
-                    long bytesRepeated = 0;
-                    int chunksDone = 0;
+                    var tracker = new ChunkProgressTracker();
                     long lastEmitMs = -1;
                     var sync = new object();
 
@@ -713,16 +704,16 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                     {
                         lock (sync)
                         {
-                            bytesWritten += len;
-                            chunksDone++;
+                            tracker.RecordWritten(len);
+                            var snap = tracker.GetProgressSnapshot();
                             var ms = elapsed.ElapsedMilliseconds;
-                            if (progress == null || (lastEmitMs >= 0 && ms - lastEmitMs < 250 && chunksDone < totalChunks))
+                            if (progress == null || (lastEmitMs >= 0 && ms - lastEmitMs < 250 && snap.ChunksCompleted < totalChunks))
                                 return;
                             lastEmitMs = ms;
                             progress.Report(new DownloadProgress(
                                 job.Request.PublishedFileId, "chunks",
-                                bytesWritten - bytesReused, totalBytes, bytesReused, bytesRepeated,
-                                chunksDone, totalChunks, ms, lane.Retries, lane.Switches, _cdnTiming.ReadyMs, prefetched));
+                                snap.BytesDownloaded, totalBytes, snap.BytesReused, snap.BytesRepeated,
+                                snap.ChunksCompleted, totalChunks, ms, lane.Retries, lane.Switches, _cdnTiming.ReadyMs, prefetched));
                         }
                     }
 
@@ -739,7 +730,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                                     if (++tries > 1)
                                     {
                                         budget.Retry();
-                                        lock (sync) bytesRepeated += data.Length;
+                                        lock (sync) tracker.RecordRepeated(data.Length);
                                     }
                                     return depot.Access.RequestAsync(
                                         server.Host!,
@@ -751,7 +742,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                             ct,
                             _options,
                             reuseFolders,
-                            n => { lock (sync) bytesReused += n; },
+                            n => { lock (sync) tracker.RecordReused(n); },
                             budget,
                             repairNames: null,
                             cache: session.Cache);
@@ -805,6 +796,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                                 publishedFileId: job.Request.PublishedFileId, manifestId: manifest.ManifestGID, appId: appId);
                     }
 
+                    var finalStats = tracker.GetFinalSnapshot();
                     var finalResult = new DownloadResult(
                         job.Request.PublishedFileId,
                         appId,
@@ -815,11 +807,11 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                         destination,
                         metadataPath,
                         totalBytes,
-                        Math.Max(0, bytesWritten - bytesReused),
-                        bytesReused,
-                        bytesRepeated,
+                        finalStats.BytesDownloaded,
+                        finalStats.BytesReused,
+                        finalStats.BytesRepeated,
                         fileEntries.Length,
-                        chunksDone,
+                        finalStats.ChunksCompleted,
                         elapsed.ElapsedMilliseconds,
                         lane.Retries,
                         lane.Switches,
@@ -850,9 +842,10 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         IProgress<DownloadProgress>? progress,
         CancellationToken ct)
     {
+        var manifestId = details.HasDepotManifest ? details.HContentFile : 0UL;
         var destination = request.UseExactOutputPath
             ? Path.GetFullPath(request.OutputDirectory)
-            : ResolveOutputDirectory(details, 0, details.TimeUpdated, request.OutputDirectory, request.FolderTemplate);
+            : ResolveOutputDirectory(details, manifestId, details.TimeUpdated, request.OutputDirectory, request.FolderTemplate);
 
         var maxBytes = _options.MaxLegacyFileBytes ?? _options.MaxTotalBytes;
         var (filePath, downloaded, reused, elapsedMs) = await LegacyDownloader.DownloadAsync(
@@ -875,7 +868,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                 details.PublishedFileId,
                 appId,
                 DepotId: 0,
-                ManifestId: 0,
+                ManifestId: manifestId,
                 details.Title,
                 details.CreatorSteamId,
                 details.TimeUpdated,
@@ -891,7 +884,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             details.PublishedFileId,
             appId,
             DepotId: 0,
-            ManifestId: 0,
+            ManifestId: manifestId,
             details.Title,
             details.TimeUpdated,
             destination,
@@ -907,6 +900,67 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             Switches: 0,
             ConnectMs: null,
             IsLegacyUgc: true);
+    }
+
+    internal static bool TryValidateLegacyDownload(WorkshopItemDetails details, ulong? requestedManifestId)
+    {
+        if (!details.IsLegacyUgc)
+            return false;
+
+        if (requestedManifestId is > 0)
+        {
+            var matchesCurrentHandle =
+                details.HasDepotManifest &&
+                requestedManifestId.Value == details.HContentFile &&
+                details.FileUrlMatchesHandle(requestedManifestId.Value);
+            if (!matchesCurrentHandle)
+            {
+                throw new WorkshopException(
+                    WorkshopErrorKind.PurgedOrUnavailableManifest,
+                    "Legacy non-depot Workshop items do not support pinned historical manifest IDs.",
+                    publishedFileId: details.PublishedFileId,
+                    manifestId: requestedManifestId);
+            }
+        }
+
+        return true;
+    }
+
+    internal sealed class ChunkProgressTracker
+    {
+        private long _bytesWritten;
+        private long _bytesReused;
+        private long _bytesRepeated;
+        private long _maxBytesDownloaded;
+        private int _chunksDone;
+
+        public void RecordWritten(int bytes)
+        {
+            if (bytes > 0) _bytesWritten += bytes;
+            _chunksDone++;
+        }
+
+        public void RecordReused(int bytes)
+        {
+            if (bytes > 0) _bytesReused += bytes;
+        }
+
+        public void RecordRepeated(int bytes)
+        {
+            if (bytes > 0) _bytesRepeated += bytes;
+        }
+
+        public (long BytesDownloaded, long BytesReused, long BytesRepeated, int ChunksCompleted) GetProgressSnapshot()
+        {
+            var rawDownloaded = Math.Max(0, _bytesWritten - _bytesReused);
+            if (rawDownloaded > _maxBytesDownloaded)
+                _maxBytesDownloaded = rawDownloaded;
+            var reportedReused = Math.Min(_bytesReused, Math.Max(0, _bytesWritten - _maxBytesDownloaded));
+            return (_maxBytesDownloaded, reportedReused, _bytesRepeated, _chunksDone);
+        }
+
+        public (long BytesDownloaded, long BytesReused, long BytesRepeated, int ChunksCompleted) GetFinalSnapshot() =>
+            (Math.Max(0, _bytesWritten - _bytesReused), _bytesReused, _bytesRepeated, _chunksDone);
     }
 
     internal static Lookahead<T> CreateIndexedLookahead<T>(int count, Func<int, Task<T>> loadByIndex) where T : class =>
@@ -1268,6 +1322,198 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         }
     }
 
+    internal const int MaxCmConnectAttempts = 4;
+
+    internal static bool IsRetryableCmDisconnect(Exception ex, CancellationToken ct) =>
+        !ct.IsCancellationRequested && ex is WorkshopException { Kind: WorkshopErrorKind.NetworkError };
+
+    internal static string CmServerKey(ServerRecord server) =>
+        $"{server.ProtocolTypes}:{server.GetHost()}:{server.GetPort()}";
+
+    internal static ServerRecord? SelectNextCmCandidate(
+        IReadOnlyList<ServerRecord> availableServers,
+        ProtocolTypes allowedProtocols,
+        ServerRecord? preferredCandidate,
+        ISet<string> triedKeys,
+        bool preferAlternateProtocol,
+        ProtocolTypes lastProtocol)
+    {
+        if (preferredCandidate != null &&
+            (preferredCandidate.ProtocolTypes & allowedProtocols) != 0 &&
+            (!preferAlternateProtocol || (preferredCandidate.ProtocolTypes & lastProtocol) == 0) &&
+            triedKeys.Add(CmServerKey(preferredCandidate)))
+        {
+            return preferredCandidate;
+        }
+
+        var compatible = availableServers
+            .Where(s => (s.ProtocolTypes & allowedProtocols) != 0 && !triedKeys.Contains(CmServerKey(s)))
+            .ToArray();
+        if (compatible.Length == 0)
+        {
+            if (preferredCandidate != null &&
+                (preferredCandidate.ProtocolTypes & allowedProtocols) != 0 &&
+                triedKeys.Add(CmServerKey(preferredCandidate)))
+            {
+                return preferredCandidate;
+            }
+            return null;
+        }
+
+        var chosen = preferAlternateProtocol
+            ? compatible.FirstOrDefault(s => (s.ProtocolTypes & lastProtocol) == 0) ?? compatible[0]
+            : compatible[0];
+        triedKeys.Add(CmServerKey(chosen));
+        return chosen;
+    }
+
+    internal static async Task ExecuteWithCmRetryAsync(
+        int maxAttempts,
+        Func<int, CancellationToken, Task> connectAttemptAsync,
+        Func<int, TimeSpan>? retryDelay,
+        CancellationToken ct,
+        Func<Exception, bool>? shouldRetry = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
+        for (var attempt = 0; ; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (attempt > 0 && retryDelay != null)
+            {
+                var delay = retryDelay(attempt);
+                if (delay > TimeSpan.Zero)
+                    await Task.Delay(delay, ct).ConfigureAwait(false);
+            }
+
+            try
+            {
+                await connectAttemptAsync(attempt, ct).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception ex) when (
+                attempt + 1 < maxAttempts &&
+                IsRetryableCmDisconnect(ex, ct) &&
+                (shouldRetry == null || shouldRetry(ex)))
+            {
+                // Transient immediate CM disconnect: retry on another endpoint.
+            }
+        }
+    }
+
+    private async Task<long> ConnectCmWithRetryLockedAsync(CancellationToken ct)
+    {
+        var hadPriorConnection = LogOffAndDisconnectLocked();
+        StartCallbackPump();
+
+        var triedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var usedCachedDirectory = false;
+        var preparedDirectory = false;
+        var exhaustedCandidates = false;
+        var lastProtocol = default(ProtocolTypes);
+        Exception? lastError = null;
+        long winningGeneration = 0;
+
+        await ExecuteWithCmRetryAsync(
+            MaxCmConnectAttempts,
+            async (attempt, token) =>
+            {
+                if (!preparedDirectory)
+                {
+                    usedCachedDirectory = await _directoryCache.PrepareAsync(_steamConfig, token).ConfigureAwait(false);
+                    preparedDirectory = true;
+                }
+                else if (attempt == 1 && usedCachedDirectory)
+                {
+                    // Refresh a potentially stale steam-cm-v1.bin once across the retry sequence.
+                    usedCachedDirectory = false;
+                    await _directoryCache.PrepareAsync(_steamConfig, token).ConfigureAwait(false);
+                }
+
+                var endpoints = _steamConfig.ServerList.GetAllEndPoints();
+                var preferred = endpoints.Length > 0
+                    ? _steamConfig.ServerList.GetNextServerCandidate(_steamConfig.ProtocolTypes)
+                    : null;
+                var candidate = SelectNextCmCandidate(
+                    endpoints,
+                    _steamConfig.ProtocolTypes,
+                    preferred,
+                    triedKeys,
+                    preferAlternateProtocol: attempt == 2 && lastProtocol != default,
+                    lastProtocol);
+
+                if (attempt > 0 && candidate == null)
+                {
+                    exhaustedCandidates = true;
+                    throw lastError ?? new WorkshopException(
+                        WorkshopErrorKind.NetworkError,
+                        "Disconnected from Steam.");
+                }
+
+                if (candidate != null)
+                    lastProtocol = candidate.ProtocolTypes;
+
+                var generation = Interlocked.Increment(ref _sessionGeneration);
+                Interlocked.Exchange(ref _pendingConnectGen, generation);
+
+                TaskCompletionSource connectedTcs;
+                lock (_sessionSync)
+                {
+                    _connectedTcs = connectedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _phase = ConnectionPhase.Connecting;
+                    // Suppress stale non-user-initiated disconnects only if a prior connection is still draining.
+                    _expectingDisconnect = hadPriorConnection;
+                }
+
+                try
+                {
+                    _steamClient.Connect(candidate);
+                    await connectedTcs.Task.WaitAsync(_options.RequestTimeout, token).ConfigureAwait(false);
+                    winningGeneration = generation;
+                }
+                catch (Exception ex)
+                {
+                    bool wasConnected;
+                    lock (_sessionSync)
+                    {
+                        wasConnected = _isConnected;
+                        _isConnected = false;
+                        _phase = ConnectionPhase.Disconnected;
+                        _connectedTcs = null;
+                        _expectingDisconnect = false;
+                    }
+
+                    if (IsRetryableCmDisconnect(ex, token))
+                    {
+                        lastError = ex;
+                        _directoryCache.Invalidate();
+                        if (wasConnected || !connectedTcs.Task.IsFaulted)
+                        {
+                            try { _steamClient.Disconnect(); } catch { }
+                        }
+                        hadPriorConnection = wasConnected;
+                        if (endpoints.Length > 0 &&
+                            endpoints.All(e => (e.ProtocolTypes & _steamConfig.ProtocolTypes) == 0 || triedKeys.Contains(CmServerKey(e))) &&
+                            !(attempt == 0 && usedCachedDirectory))
+                        {
+                            exhaustedCandidates = true;
+                        }
+                        throw;
+                    }
+
+                    if (ex is TimeoutException && !token.IsCancellationRequested)
+                        _directoryCache.Invalidate();
+
+                    try { _steamClient.Disconnect(); } catch { }
+                    throw;
+                }
+            },
+            attempt => TimeSpan.FromMilliseconds(150 * attempt),
+            ct,
+            _ => !exhaustedCandidates).ConfigureAwait(false);
+
+        return winningGeneration;
+    }
+
     private async Task ConnectAndLoginLockedAsync(
         SteamLoginMode mode,
         string? username,
@@ -1276,39 +1522,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         bool remember,
         CancellationToken ct)
     {
-        bool hadPriorConnection = LogOffAndDisconnectLocked();
-        var generation = Interlocked.Increment(ref _sessionGeneration);
-        Interlocked.Exchange(ref _pendingConnectGen, generation);
-
-        StartCallbackPump();
-        TaskCompletionSource connectedTcs;
-        lock (_sessionSync)
-        {
-            _connectedTcs = connectedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            _phase = ConnectionPhase.Connecting;
-            // Suppress stale non-user-initiated disconnects only if a prior connection is still draining.
-            _expectingDisconnect = hadPriorConnection;
-        }
-
-        var connecting = true;
-        try
-        {
-            await _directoryCache.PrepareAsync(_steamConfig, ct).ConfigureAwait(false);
-            _steamClient.Connect();
-            await connectedTcs.Task.WaitAsync(_options.RequestTimeout, ct).ConfigureAwait(false);
-            connecting = false;
-        }
-        catch
-        {
-            lock (_sessionSync)
-            {
-                _phase = ConnectionPhase.Disconnected;
-                _connectedTcs = null;
-                _expectingDisconnect = false;
-            }
-            if (connecting) _directoryCache.Invalidate();
-            throw;
-        }
+        var generation = await ConnectCmWithRetryLockedAsync(ct).ConfigureAwait(false);
 
         SteamAuthService.PreparedLogOn? prepared = null;
         bool isAccount = mode != SteamLoginMode.Anonymous;

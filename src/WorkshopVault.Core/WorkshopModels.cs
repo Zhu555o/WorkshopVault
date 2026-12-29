@@ -31,7 +31,30 @@ public sealed record WorkshopItemDetails(
 {
     public bool IsCollection => FileType == 2;
     public bool HasDepotManifest => HContentFile is not (0 or ulong.MaxValue);
-    public bool IsLegacyUgc => !HasDepotManifest && !string.IsNullOrWhiteSpace(FileUrl);
+    public bool IsLegacyUgc =>
+        !IsCollection &&
+        !string.IsNullOrWhiteSpace(FileUrl) &&
+        (!HasDepotManifest || FileUrlMatchesHandle(HContentFile));
+
+    public bool FileUrlMatchesHandle(ulong handle)
+    {
+        if (handle is 0 or ulong.MaxValue || string.IsNullOrWhiteSpace(FileUrl))
+            return false;
+        if (!Uri.TryCreate(FileUrl, UriKind.Absolute, out var uri))
+            return false;
+
+        var expected = handle.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < segments.Length - 1; i++)
+        {
+            if (segments[i].Equals("ugc", StringComparison.OrdinalIgnoreCase) &&
+                segments[i + 1].Equals(expected, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 }
 
 public sealed record CollectionDetails(
