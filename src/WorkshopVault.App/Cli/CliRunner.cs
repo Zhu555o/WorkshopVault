@@ -169,6 +169,7 @@ public sealed class CliRunner
             version = LicenseText.Version,
             hasSavedLogin = saved,
             savedAccount = savedName,
+            credentialBackend = WorkshopVault.Core.Auth.CredentialStoreFactory.DefaultBackendName,
             dataDirectory = options.DataDirectory,
             settingsPath = _settingsStore.FilePath,
             defaultOutputDirectory = settings.OutputDirectory,
@@ -186,6 +187,7 @@ public sealed class CliRunner
         {
             output.Line($"WorkshopVault {data.version}");
             output.Line($"Saved Steam login : {(saved ? savedName ?? "(saved)" : "none (anonymous)")}");
+            output.Line($"Credential store  : {data.credentialBackend}");
             output.Line($"Data directory    : {data.dataDirectory}");
             output.Line($"Settings file     : {data.settingsPath}");
             output.Line($"Default output    : {data.defaultOutputDirectory}");
@@ -236,7 +238,7 @@ public sealed class CliRunner
         if (output.IsMachineOutput)
             output.Result(payload);
         else
-            output.Line($"Signed in as {status.AccountName ?? "Steam user"} ({status.SteamId}){(payload.remembered ? " [saved with DPAPI]" : "")}.");
+            output.Line($"Signed in as {status.AccountName ?? "Steam user"} ({status.SteamId}){(payload.remembered ? $" [saved with {WorkshopVault.Core.Auth.CredentialStoreFactory.DefaultBackendName}]" : "")}.");
         return CliExitCodes.Success;
     }
 

@@ -5,12 +5,12 @@ using SteamKit2.Authentication;
 namespace WorkshopVault.Core.Auth;
 
 /// <summary>
-/// Manages SteamKit2 authentication across Anonymous, Saved DPAPI Token, QR Code,
+/// Manages SteamKit2 authentication across Anonymous, Saved OS Credential Token, QR Code,
 /// and Username/Password + Steam Guard (Email, TOTP, Device Confirmation) flows.
 /// </summary>
 public sealed class SteamAuthService(WorkshopOptions options, ICredentialStore? credentialStore = null)
 {
-    private readonly ICredentialStore _store = credentialStore ?? new DpapiCredentialStore(options.ResolvedCredentialPath);
+    private readonly ICredentialStore _store = credentialStore ?? CredentialStoreFactory.CreateDefault(options);
 
     public ICredentialStore CredentialStore => _store;
     public bool HasSavedLogin() => _store.HasSavedLogin();

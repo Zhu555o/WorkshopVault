@@ -12,14 +12,16 @@ public sealed class WorkshopOptions
     public const int DefaultSharedChunkBudgetBytes = 32 << 20;
 
     /// <summary>
-    /// Root directory for CM directory cache, history cache, and saved login token.
-    /// Defaults to <c>%LOCALAPPDATA%\WorkshopVault</c> (or platform LocalApplicationData).
+    /// Root directory for CM directory cache, history cache, and saved login metadata/lock files.
+    /// Defaults to <c>%LOCALAPPDATA%\WorkshopVault</c> on Windows, <c>$XDG_DATA_HOME/WorkshopVault</c>
+    /// (or <c>~/.local/share/WorkshopVault</c>) on Linux, and <c>~/Library/Application Support/WorkshopVault</c> on macOS.
     /// </summary>
     public string DataDirectory { get; init; } = GetDefaultDataDirectory();
 
     /// <summary>
-    /// Optional explicit path for the DPAPI-protected credential file.
-    /// Defaults to <c>{DataDirectory}\accounts\steam-login-v1.dpapi</c>.
+    /// Optional explicit path for the DPAPI-protected credential file on Windows (also used to scope
+    /// the credential key and sibling lock file on Linux/macOS).
+    /// Defaults to <c>{DataDirectory}/accounts/steam-login-v1.dpapi</c>.
     /// </summary>
     public string? CredentialFilePath { get; init; }
 
@@ -105,11 +107,52 @@ public sealed class WorkshopOptions
 
     internal int EffectiveParallelism => Math.Clamp(CdnParallelism, 1, 64);
 
-    public static string GetDefaultDataDirectory()
+    public static string GetDefaultDataDirectory() =>
+        ResolveDefaultDataDirectory(
+            OperatingSystem.IsWindows(),
+            OperatingSystem.IsLinux(),
+            OperatingSystem.IsMacOS(),
+            Environment.GetEnvironmentVariable,
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            Path.GetTempPath());
+
+    internal static string ResolveDefaultDataDirectory(
+        bool isWindows,
+        bool isLinux,
+        bool isMacOs,
+        Func<string, string?> getEnv,
+        string? localAppData,
+        string? userProfile,
+        string tempPath)
     {
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (string.IsNullOrWhiteSpace(localAppData))
-            localAppData = Path.GetTempPath();
-        return Path.Combine(localAppData, "WorkshopVault");
+        string? baseDir = null;
+
+        if (isLinux)
+        {
+            var xdg = getEnv("XDG_DATA_HOME");
+            if (!string.IsNullOrWhiteSpace(xdg) && Path.IsPathRooted(xdg.Trim()))
+                baseDir = xdg.Trim();
+            else if (!string.IsNullOrWhiteSpace(localAppData))
+                baseDir = localAppData;
+            else if (!string.IsNullOrWhiteSpace(userProfile))
+                baseDir = Path.Combine(userProfile, ".local", "share");
+        }
+        else if (isMacOs)
+        {
+            if (!string.IsNullOrWhiteSpace(localAppData))
+                baseDir = localAppData;
+            else if (!string.IsNullOrWhiteSpace(userProfile))
+                baseDir = Path.Combine(userProfile, "Library", "Application Support");
+        }
+        else if (isWindows || !string.IsNullOrWhiteSpace(localAppData))
+        {
+            baseDir = localAppData;
+        }
+
+        if (string.IsNullOrWhiteSpace(baseDir))
+            baseDir = tempPath;
+
+        return Path.Combine(baseDir, "WorkshopVault");
     }
 }
