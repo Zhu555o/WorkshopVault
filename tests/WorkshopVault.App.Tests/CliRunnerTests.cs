@@ -173,6 +173,14 @@ public sealed class CliRunnerTests
     }
 
     [Fact]
+    public async Task Help_ContainsRepositoryUrl()
+    {
+        var (runner, stdout, _, _, _) = Create();
+        Assert.Equal(CliExitCodes.Success, await runner.RunAsync(["--help"]));
+        Assert.Contains("https://github.com/Zhu555o/WorkshopVault", stdout.ToString());
+    }
+
+    [Fact]
     public void QrRenderer_ProducesAsciiAndPng()
     {
         var ascii = QrRenderer.RenderAscii("https://s.team/q/1/42");

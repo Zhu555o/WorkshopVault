@@ -244,7 +244,8 @@ public sealed class SettingsAndViewModelTests
         Assert.Equal("下载中", WorkshopVault.App.Services.Format.PhaseLabel("legacy-download"));
 
         Directory.Delete(badSettingsDir, true);
-        Directory.Delete(backend.Options.DataDirectory, true);
+        if (Directory.Exists(backend.Options.DataDirectory))
+            Directory.Delete(backend.Options.DataDirectory, true);
     }
 
     [Fact]
@@ -324,6 +325,59 @@ public sealed class SettingsAndViewModelTests
         Assert.Equal("D:\\CustomData", reloaded.DataDirectory);
         Assert.Equal(["2009463077"], reloaded.RecentQueries);
 
-        Directory.Delete(backend.Options.DataDirectory, true);
+        if (Directory.Exists(backend.Options.DataDirectory))
+            Directory.Delete(backend.Options.DataDirectory, true);
+    }
+
+    [Fact]
+    public void SettingsViewModel_ExposesAboutMetadata_AndValidatesExternalHttpsUrls()
+    {
+        var backend = new FakeWorkshopBackend();
+        var store = new SettingsStore(Path.Combine(backend.Options.DataDirectory, "settings.json"));
+        var vm = new SettingsViewModel(store, backend, new AppSettings());
+
+        Assert.Equal("Zhu555o/WorkshopVault", vm.RepositoryLabel);
+        Assert.Equal("https://github.com/Zhu555o/WorkshopVault", vm.RepositoryLink);
+        Assert.Equal(new Uri("https://github.com/Zhu555o/WorkshopVault"), vm.RepositoryUri);
+        Assert.Contains("Standalone Steam Workshop historical version browser, diff viewer, and downloader", vm.Description);
+        Assert.False(string.IsNullOrWhiteSpace(vm.AppVersion));
+
+        System.Diagnostics.ProcessStartInfo? launched = null;
+        Assert.True(SettingsViewModel.TryOpenExternalHttpsUrl(
+            "  https://github.com/Zhu555o/WorkshopVault  ",
+            out var okErr,
+            psi => launched = psi));
+        Assert.Null(okErr);
+        Assert.NotNull(launched);
+        Assert.True(launched.UseShellExecute);
+        Assert.Equal("https://github.com/Zhu555o/WorkshopVault", launched.FileName);
+
+        foreach (var bad in new[]
+        {
+            null,
+            "",
+            "   ",
+            "http://github.com/Zhu555o/WorkshopVault",
+            "file:///C:/Windows/System32/cmd.exe",
+            "javascript:alert(1)",
+            "cmd.exe",
+            "https://github.com/Zhu555o/WorkshopVault\r\n--bad",
+            "https://"
+        })
+        {
+            launched = null;
+            Assert.False(SettingsViewModel.TryOpenExternalHttpsUrl(bad, out var err, psi => launched = psi));
+            Assert.False(string.IsNullOrWhiteSpace(err));
+            Assert.Null(launched);
+        }
+
+        Assert.False(SettingsViewModel.TryOpenExternalHttpsUrl(
+            SettingsViewModel.RepositoryUrl,
+            out var launchErr,
+            _ => throw new InvalidOperationException("no browser registered")));
+        Assert.Contains("no browser registered", launchErr);
+
+        if (Directory.Exists(backend.Options.DataDirectory))
+            Directory.Delete(backend.Options.DataDirectory, true);
     }
 }

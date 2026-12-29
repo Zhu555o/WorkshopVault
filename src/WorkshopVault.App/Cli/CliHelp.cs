@@ -36,6 +36,9 @@ internal static class CliHelp
 
         Exit codes:
           0 ok | 1 error | 2 usage | 3 auth/access | 4 not found | 5 verify mismatch | 6 network | 130 cancelled
+
+        Repository:
+          https://github.com/Zhu555o/WorkshopVault
         """;
 
     public static string For(string? topic) => topic?.Trim().ToLowerInvariant() switch

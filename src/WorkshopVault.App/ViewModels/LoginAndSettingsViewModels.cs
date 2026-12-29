@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using WorkshopVault.App.Services;
 using WorkshopVault.App.Settings;
 using WorkshopVault.Core;
@@ -253,10 +254,73 @@ public sealed class SettingsViewModel : ObservableObject
         _autoLoginWithSavedAccount = current.AutoLoginWithSavedAccount;
     }
 
+    public const string RepositoryName = "Zhu555o/WorkshopVault";
+    public const string RepositoryUrl = "https://github.com/Zhu555o/WorkshopVault";
+    public const string AppDescription = "Standalone Steam Workshop historical version browser, diff viewer, and downloader — WPF Material Design 3 GUI + CLI, .NET 10 / SteamKit2";
+
     public IReadOnlyList<string> TemplatePresets => AppSettings.TemplatePresets;
     public string SettingsFilePath => _store.FilePath;
     public string LicensesSummary => LicenseText.Summary;
     public string FullLicensesText => LicenseText.Full();
+    public string AppVersion => LicenseText.Version;
+    public string RepositoryLabel => RepositoryName;
+    public string RepositoryLink => RepositoryUrl;
+    public Uri RepositoryUri => new(RepositoryUrl);
+    public string Description => AppDescription;
+
+    public static bool TryValidateHttpsUrl(string? url, out Uri? uri, out string? error)
+    {
+        uri = null;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            error = "链接地址为空。";
+            return false;
+        }
+
+        var trimmed = url.Trim();
+        if (trimmed.Any(char.IsControl))
+        {
+            error = "链接地址包含无效控制字符。";
+            return false;
+        }
+
+        if (!trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            || !Uri.TryCreate(trimmed, UriKind.Absolute, out var parsed)
+            || !string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(parsed.Host))
+        {
+            error = "出于安全考虑，仅允许打开有效的 https:// 链接。";
+            return false;
+        }
+
+        uri = parsed;
+        error = null;
+        return true;
+    }
+
+    public static bool TryOpenExternalHttpsUrl(string? url, out string? error, Action<ProcessStartInfo>? starter = null)
+    {
+        if (!TryValidateHttpsUrl(url, out var uri, out error) || uri == null)
+            return false;
+
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = uri.AbsoluteUri,
+                UseShellExecute = true
+            };
+            if (starter != null) starter(psi);
+            else Process.Start(psi);
+            error = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
 
     public string OutputDirectory
     {
