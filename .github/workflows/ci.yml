@@ -207,16 +207,139 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # Future cross-platform CLI job (HANDOVER section 5.3):
-  # Once a WPF-free net10.0 CLI project is added, insert a matrix job here
-  # (e.g., runs-on: [ubuntu-latest, macos-latest]) to build, test, publish, checksum,
-  # and upload per-RID CLI artifacts, then add it to `release.needs` and attach its
-  # artifacts in the `release` job below.
+  build-and-test-cli:
+    name: Build, Test & Smoke-Test CLI (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore cross-platform CLI and test projects
+        run: |
+          set -euo pipefail
+          dotnet restore src/WorkshopVault.Cli/WorkshopVault.Cli.csproj
+          dotnet restore tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj
+          dotnet restore tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj
+
+      - name: Build cross-platform CLI and test projects (Release)
+        run: |
+          set -euo pipefail
+          dotnet build src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release --no-restore -v minimal
+          dotnet build tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release --no-restore -v minimal
+          dotnet build tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release --no-restore -v minimal
+
+      - name: Run cross-platform tests (Release)
+        run: |
+          set -euo pipefail
+          rm -rf TestResults
+          dotnet test tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release --no-build --verbosity normal --logger trx --results-directory TestResults
+          dotnet test tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release --no-build --verbosity normal --logger trx --results-directory TestResults
+
+      - name: Upload test results (TRX)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-cli-${{ matrix.os }}
+          path: TestResults/**/*.trx
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Smoke-test CLI (--version, --licenses, status --json)
+        env:
+          RUNNER_OS_NAME: ${{ runner.os }}
+        run: |
+          set -euo pipefail
+          cli_dll="src/WorkshopVault.Cli/bin/Release/net10.0/WorkshopVault.Cli.dll"
+          test -f "${cli_dll}"
+
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "${tmp_dir}"' EXIT
+
+          project_version="$(python3 -c 'import sys, xml.etree.ElementTree as ET; r = ET.parse("Directory.Build.props").getroot(); v = [e.text.strip() for e in r.findall("./PropertyGroup/Version") if e.text and e.text.strip()]; sys.exit(f"Expected 1 <Version>, found {len(v)}") if len(v) != 1 else print(v[0])')"
+          expected_version="WorkshopVault ${project_version}"
+
+          dotnet "${cli_dll}" --version > "${tmp_dir}/version.out" 2> "${tmp_dir}/version.err"
+          test ! -s "${tmp_dir}/version.err"
+          version_out="$(tr -d '\r\n' < "${tmp_dir}/version.out")"
+          echo "--version output: ${version_out}"
+          if [[ "${version_out}" != "${expected_version}" ]]; then
+            echo "::error::Expected --version output '${expected_version}', got '${version_out}'."
+            exit 1
+          fi
+
+          dotnet "${cli_dll}" --licenses > "${tmp_dir}/licenses.out" 2> "${tmp_dir}/licenses.err"
+          test ! -s "${tmp_dir}/licenses.err"
+          python3 - "${tmp_dir}/licenses.out" <<'PY'
+          import pathlib, sys
+
+          text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+          print(f"--licenses output length: {len(text)} chars")
+          if len(text) < 30000:
+              sys.exit(f"Expected full bundled license output (>30000 chars), got {len(text)}.")
+
+          required = [
+              "MITNC-1.1",
+              "Copyright (c) 2026 Zhu555o",
+              "Touman Lin",
+              "SteamKit2",
+              "LICENSE.txt",
+          ]
+          required.extend(sorted(p.name for p in pathlib.Path("notices").glob("*.txt")))
+          for marker in required:
+              if marker not in text:
+                  sys.exit(f"Missing required notice marker '{marker}' in --licenses output.")
+          print(f"Verified {len(required)} required license/notice markers.")
+          PY
+
+          mkdir -p "${tmp_dir}/data"
+          dotnet "${cli_dll}" status --json --data-dir "${tmp_dir}/data" > "${tmp_dir}/status.out" 2> "${tmp_dir}/status.err"
+          test ! -s "${tmp_dir}/status.err"
+          python3 - "${tmp_dir}/status.out" "${tmp_dir}/data" "${RUNNER_OS_NAME}" <<'PY'
+          import json, os, pathlib, sys
+
+          raw = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+          expected_dir = os.path.realpath(sys.argv[2])
+          runner_os = sys.argv[3]
+          expected_backend = {
+              "Linux": "Linux Secret Service (secret-tool)",
+              "macOS": "macOS Keychain",
+          }.get(runner_os)
+          if not expected_backend:
+              sys.exit(f"Unexpected runner.os value: {runner_os}")
+
+          doc = json.loads(raw)
+          if doc.get("ok") is not True or doc.get("command") != "status":
+              sys.exit(f"Unexpected status envelope: {doc}")
+          data = doc.get("data") or {}
+          actual_dir = os.path.realpath(data.get("dataDirectory") or "")
+          if actual_dir != expected_dir:
+              sys.exit(f"Expected dataDirectory '{expected_dir}', got '{actual_dir}'.")
+          actual_backend = data.get("credentialBackend")
+          if actual_backend != expected_backend:
+              sys.exit(f"Expected credentialBackend '{expected_backend}', got '{actual_backend}'.")
+          print(f"status --json OK: dataDirectory={actual_dir}, credentialBackend={actual_backend}")
+          PY
 
   release:
     name: Create GitHub Release
     needs:
       - build-and-test
+      - build-and-test-cli
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10

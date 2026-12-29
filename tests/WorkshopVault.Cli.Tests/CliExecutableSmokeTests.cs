@@ -55,6 +55,7 @@ public sealed class CliExecutableSmokeTests : IDisposable
         Assert.Equal(CliExitCodes.Success, exitCode);
         Assert.Contains("Usage:", stdout);
         Assert.Contains("download", stdout);
+        Assert.Contains("https://github.com/Zhu555o/WorkshopVault", stdout);
         Assert.Equal(string.Empty, stderr);
     }
 

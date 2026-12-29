@@ -9,8 +9,8 @@
 >
 > 本项目的大部分代码与文档（包括通用化 SteamKit2 引擎重构、鉴权与会话状态机、纯 WPF Material Design 3 桌面界面、CLI、自动化测试套件及文档）由人工智能助手 **Antigravity**（Google DeepMind / Gemini 多智能体协作）在人类指导下编写与多轮独立审查完成。
 >
-> - 当前 **96 项自动化单元与本机环回测试** 均已离线通过，桌面界面已通过合成数据实拍视觉核验。
-> - **尚未在 CI 中进行真实 Steam 账号、Steam Guard 及线上创意工坊 CDN 服务器的端到端实网测试。**
+> - 当前 **116 项自动化单元、本机环回与 CLI 冒烟测试** 均已离线通过（Core 81 + App 30 + CLI 5），桌面界面已通过合成数据实拍视觉核验，且已完成真实 Steam 创意工坊的**匿名态实网端到端验证**（覆盖 Harmony 历史/搜索/对比/增量复用下载/校验、100+ 项大型合集、批量并发下载及旧版 `file_url` UGC 下载）。
+> - **登录态端到端验证（真实 Steam 账号、Steam Guard、DPAPI 持久化及私有/好友可见物品）与 Linux/macOS 密钥守护进程实机验证仍需使用真实账号与主机人工执行。**
 > - 使用前请自行审阅源码、核对 Release 的 SHA-256 校验值，并自行评估 Steam 账号凭据与下载产物的安全风险。
 
 ## 核心特性
@@ -19,7 +19,8 @@
 - **高速 RSC 下载引擎**：CM 节点缓存（`DirectoryCache`）、HTTPS-only CDN 延迟评分选路（`CdnPool`）、懒加载 CDN Auth Token（`ServerAccess`）、自适应 4–24 分片并发窗口（`TransferWindow`）、匿名态单飞 LRU 缓存（`PublicCache`）、独占锁隔离的 `.partial` 断点续传（`PartialStore`）、已有目录增量 Chunk 复用，以及 SHA-1 校验与路径穿越/符号链接防护（`FileMaterializer`）。
 - **完整更新历史与严格 Manifest 钉死**：全量分页拉取 `GetChangeHistory`，内置 SHA-256 校验本地历史缓存（`%LOCALAPPDATA%\WorkshopVault\history`）、BBCode 剥离、即时搜索与 JSON 导出；下载与校验严格钉死指定 `manifest_id`，绝不静默回退到最新版。
 - **双版本差异对比（Diff）**：对比任意两个历史 Manifest 的新增 / 修改 / 删除文件清单与预计增量体积，支持路径筛选。
-- **匿名优先 + 完整 Steam 登录态**：默认匿名访问；可选手机扫码（QR）或账密 + Steam Guard（邮箱验证码 / 手机令牌 / 手机端确认），支持 Windows DPAPI（`CurrentUser`）本机加密持久化。登录态覆盖全部操作（`details` / `collection` / `history` / `compare` / `download` / `verify`），掉线后绝不静默降级为匿名。
+- **跨平台纯 CLI（实验性）**：除 Windows 双模式 `WorkshopVault.exe` 外，新增无 WPF 依赖的 `net10.0` 项目 `src/WorkshopVault.Cli/`（`WorkshopVault.Cli`），支持 Windows DPAPI、Linux Secret Service（`secret-tool`）与 macOS Keychain（`/usr/bin/security`），并在 GitHub Actions Linux/macOS 矩阵中完成构建、测试与冒烟校验；真实 Linux/macOS 密钥守护进程仍待实机验证。
+- **匿名优先 + 完整 Steam 登录态**：默认匿名访问；可选手机扫码（QR）或账密 + Steam Guard（邮箱验证码 / 手机令牌 / 手机端确认），使用原生系统凭据存储（Windows DPAPI `CurrentUser` / Linux Secret Service / macOS Keychain，不可用时 fail-closed 绝不落盘明文）。登录态覆盖全部操作（`details` / `collection` / `history` / `compare` / `download` / `verify`），掉线后绝不静默降级为匿名。
 - **单文件双模式运行**：
   - **Material Design 3 桌面 GUI**（无参数双击或 `--gui` / `-g`）：Windows 11 原生深色标题栏、左侧 M3 Navigation Rail、顶部胶囊搜索栏、Hero Assist Chips 摘要卡、主从分栏历史与日志阅读器、版本对比、合集批量与卡片化下载队列。
   - **CLI 命令行**（带任意子命令）：支持 `--json` 与 `--ndjson` 机器可读输出，便于脚本自动化。
@@ -36,7 +37,7 @@
 2. **版本对比**：选择或粘贴任意两个 Manifest ID（支持一键交换）查看新增/修改/删除文件与预计增量大小。
 3. **合集批量**：粘贴合集链接或 ID，查看全部子项，一键跳转某项的历史版本或批量下载选中项最新版。
 4. **下载队列**：独立 M3 Tonal 任务卡片实时展示阶段、进度条、下载速度与增量复用省流量；支持打开输出目录、失败重试与取消任务。
-5. **设置与许可证**：配置默认输出目录、文件夹命名模板（支持 `{id}`、`{title}`、`{manifest}`、`{date}`、`{appid}` 与 `/` 子目录，带实时预览）、并发数与安全上限、增量复用基准目录、网络代理、`.workshopvault-meta.json` 侧车开关、清理缓存及内置许可证查看器。
+5. **设置与关于**：配置默认输出目录、文件夹命名模板（支持 `{id}`、`{title}`、`{manifest}`、`{date}`、`{appid}` 与 `/` 子目录，带实时预览）、并发数与安全上限、增量复用基准目录、网络代理、`.workshopvault-meta.json` 侧车开关、清理缓存、内置许可证查看器及含 GitHub 仓库链接的「关于」页。
 
 用户配置保存于 `%LOCALAPPDATA%\WorkshopVault\settings.json`。
 
@@ -97,12 +98,16 @@ WorkshopVault.exe collection https://steamcommunity.com/sharedfiles/filedetails/
 需要 Windows x64 环境与 **.NET 10 SDK**。
 
 ```powershell
-# 构建并运行全部 96 项单元测试（Core 68 + App 28）
+# 构建并运行全部 116 项测试（Core 81 + App 30 + CLI 5）
 dotnet build WorkshopVault.sln
 dotnet test WorkshopVault.sln
 
 # 发布单文件自包含 Release 可执行文件 -> dist\WorkshopVault.exe
 dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-x64 -o dist
+
+# 发布跨平台纯 CLI（framework-dependent）
+dotnet publish src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release -r linux-x64 --no-self-contained
+dotnet publish src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release -r osx-arm64 --no-self-contained
 ```
 
 更多架构说明、并发不变量、离线打包技巧与维护交接信息请参阅 [docs/HANDOVER.md](docs/HANDOVER.md)。
@@ -110,7 +115,7 @@ dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-
 ## 贡献者与致谢
 
 - **[Zhu555o](https://github.com/Zhu555o)** — 项目负责人、产品决策、协议选择与版本发布。
-- **Antigravity（Google DeepMind AI 助手）** — AI 联合创作者与多智能体工程协作（RSC 下载引擎抽离与通用化重构、Steam 鉴权与会话状态机、纯 WPF Material Design 3 界面重绘、CLI 实现、96 项测试套件、多轮独立代码与视觉审查及文档编写）。
+- **Antigravity（Google DeepMind AI 助手）** — AI 联合创作者与多智能体工程协作（RSC 下载引擎抽离与通用化重构、Steam 鉴权与会话状态机、跨平台凭据后端与纯 CLI、纯 WPF Material Design 3 界面重绘、CI/CD 工作流、116 项测试套件、匿名态实网 E2E 与多轮独立代码及视觉审查、文档编写）。
 - **上游与第三方致谢**：
   - **Touman Lin** — 原 [RimArcho](https://github.com/ToumanLin/RimArcho/tree/master/connector) Steam Connector（`connector/`，MIT 许可证），原声明完整保留于 [`notices/rimarcho-mit.txt`](notices/rimarcho-mit.txt)。
   - **SteamKit2 贡献者** — [SteamKit2 3.5.0](https://github.com/SteamRE/SteamKit)（GNU LGPL 2.1）。
