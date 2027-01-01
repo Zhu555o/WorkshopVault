@@ -385,7 +385,8 @@ Round 5 和 Review Rounds 1–4 的全部确认问题均已修复并完成本机
 1. **核验 GitHub Actions CI**：推送 `main` 后检查 `build-and-test`（`windows-latest`）与 `build-and-test-cli`（`ubuntu-latest` / `macos-latest`）全量结果，重点观察原生 macOS APFS 卷检测测试与 Ubuntu 真实环境运行表现。
 2. **修复 5 项遗留问题（按需迭代）**：优先处理 `R5F-H01`（`SessionLease` 前置至 `GetDetails` 之前）、`R5F-M01`（Linux `ForgetMatching` 要求显式 `attribute.service`）与 `R5F-M02`（控制文件名 UTF-8 字节有界化），再按需补齐 HFS+ 规则（`R5F-H02`、`R5F-H03`）。
 3. **实机 / 实网手工验证**：按第 5.1 节清单使用真实 Steam 账号验证登录态（QR / Guard / DPAPI / 私有物品），并在真机验证 macOS Keychain（`security -i`）与 Linux `secret-tool` 守护进程。
-4. **后续发版**：上述验证完成后再打 `v0.1.1` / `v0.2.0` Tag 触发自动 Release。
+4. **跨架构与移动端扩展（ARM64 / macOS / Android）**：详见下方第 8 节路线图（补齐 `osx-arm64`/`osx-x64`/`linux-arm64`/`win-arm64` CI 与发布产物，及后续 Android 适配）。
+5. **后续发版**：上述验证完成后再打 `v0.1.1` / `v0.2.0` Tag 触发自动 Release。
 
 #### 新对话快速接续提示（可直接复制使用）
 > 请先阅读 `AGENTS.md`、`docs/HANDOVER.md`（第 7 节）与 `docs/AUDIT_LOG.md`（第 2 节）。当前 `main` 已提交并推送至 GitHub（包含 Round 5 与 Review Rounds 1–4 全部加固修复，Windows Release 446/446 + WSL Core 362/362 全绿）。如需继续加固，请优先按 `AGENTS.md` 的 Shift Left 原则处理 `docs/AUDIT_LOG.md` 第 2 节记录的 5 项遗留问题（`R5F-H01`～`R5F-M02`），或先核查最新 GitHub Actions CI 在 Windows / Ubuntu / macOS 矩阵上的运行结果。
@@ -409,3 +410,37 @@ print(f"CRLF OK ({len(files)} files)")
 if ($LASTEXITCODE -ne 0) { throw "CRLF check failed" }
 git status --short
 ```
+
+---
+
+## 8. 后续平台演进计划（ARM64、macOS 架构与 Android）
+
+### 8.1 当前 macOS 编译架构现状
+- **托管字节码架构无关**：`WorkshopVault.Core` 与 `WorkshopVault.Cli` 均为纯 `net10.0` 托管 IL，不锁死 CPU 架构。
+- **CI 与发布默认偏向 Apple Silicon（`osx-arm64`）**：
+  - `.github/workflows/ci.yml` 的 `build-and-test-cli` 跑在 `macos-latest`（GitHub Actions 默认 **Apple Silicon ARM64**），产出框架依赖的 `WorkshopVault.Cli.dll`，在 Intel Mac 与 Apple Silicon Mac 上安装对应架构的 .NET 10 Runtime 均可原生运行；
+  - 文档默认发布目标为 `-r osx-arm64`（苹果芯片）；若需为 Intel Mac 打包原生 apphost/自包含产物，改为 `-r osx-x64` 即可，无需改动业务代码；
+  - `src/WorkshopVault.Core/Engine/LegacyDownloader.cs` 已同时实现 Darwin ARM64 可变参 ABI（`OpenAtArm64` / `FcntlArm64`）与 Intel x64（`OpenAtNative` / `Fcntl`）两套分派。
+- **待补齐项**：当前 Release 工作流仅上传了 `win-x64`（`WorkshopVault.exe`），后续可在 `.github/workflows/ci.yml` 中同步打包并上传 `osx-arm64`、`osx-x64`、`linux-x64`、`linux-arm64` CLI 产物及对应 SHA-256。
+
+### 8.2 ARM64 全平台扩展计划
+| 目标 RID | 现状与底层前提 | 后续实施步骤 |
+| --- | --- | --- |
+| **`osx-arm64`** | 已在 `macos-latest` CI 编译、测试与冒烟通过；Darwin ARM64 可变参 P/Invoke 已就绪。 | 补充 Release 自动打包上传与真机 APFS / Keychain 实测。 |
+| **`linux-arm64`** | `LegacyDownloader.cs` 已区分 Linux ARM/ARM64 与 x86_64 的 `O_NOFOLLOW`（`0x8000` vs `0x20000`）和 `O_DIRECTORY`（`0x4000` vs `0x10000`）；`ZstdSharp.Port` 为纯 C# 无原生库依赖。 | 在 CI 矩阵增补 `ubuntu-24.04-arm`（或 ARM64 容器），验证 `dotnet publish -r linux-arm64`、全套 Core/CLI 测试与真实 `secret-tool`。 |
+| **`win-arm64`** | .NET 10 原生支持 WPF on ARM64；Win32 P/Invoke 均使用标准句柄/结构体，无 x64 偏移假设。 | 增加 `dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-arm64` 产物，并在 Windows ARM64 真机或 `windows-11-arm` runner 核验 WPF 渲染与单文件启动。 |
+
+### 8.3 Android 平台演进计划
+核心下载与历史引擎（`WorkshopVault.Core`，纯 `net10.0`）可直接复用，但因桌面 UI 基于 Windows 专属 WPF，完整落地 Android 需完成以下 4 项工作：
+
+1. **新建 Android 前端壳层**：
+   - 完整 App 方向：新增 `src/WorkshopVault.Mobile/`（优先 **`.NET MAUI`（`net10.0-android`）** 或 **Avalonia**），复用 `WorkshopVault.Core` 及现有 ViewModel/命令模型；
+   - 轻量命令行方向：可在 Termux / ADB 环境探索 `linux-arm64` / `android-arm64` CLI 构建。
+2. **新增 Android 凭据存储实现（`ICredentialStore`）**：
+   - 当前在 Android 上 `CredentialStoreFactory` 会走 `UnsupportedCredentialStore`（匿名可用、`--remember` Fail-Closed 拒绝明文落盘）；
+   - 新增基于 **Android Keystore**（`EncryptedSharedPreferences` 或 MAUI `SecureStorage`）的 `AndroidKeystoreCredentialStore`，保持与现有跨平台存储一致的 Fail-Closed、CAS 与内存清零约束。
+3. **验证 Android Bionic `libc` 与沙箱行为**：
+   - 核验 `LegacyDownloader.cs` Unix 分支在 Android ARM64 Bionic `libc` 下 `openat`、`flock`、`renameat`、`unlinkat` 及 `/proc/self/fd` 的可用性与权限边界（必要时增加 Android 专属路径与回归测试）。
+4. **适配 Android 11+ Scoped Storage**：
+   - 应用私有目录（`Context.GetExternalFilesDir`）可直接沿用 POSIX 文件流与断点续传；
+   - 导出到公共共享目录（如 `/sdcard/Download`）需通过 SAF（`DocumentFile`）或存储权限做单独适配。
