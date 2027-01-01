@@ -100,7 +100,8 @@ public interface IUiServices
     string? PickSaveJsonFile(string defaultFileName);
     void OpenFolder(string path);
     void OpenUrl(string url);
-    void CopyText(string text);
+    /// <summary>Returns true only after a successful copy. Hosts without clipboard support report failure.</summary>
+    bool CopyText(string text);
     void ShowMessage(string title, string message, bool isError = false);
     bool Confirm(string title, string message);
     Task<bool> ShowLoginDialogAsync();

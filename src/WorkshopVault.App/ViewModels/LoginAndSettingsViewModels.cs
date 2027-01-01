@@ -268,6 +268,13 @@ public sealed class SettingsViewModel : ObservableObject
     public Uri RepositoryUri => new(RepositoryUrl);
     public string Description => AppDescription;
 
+    internal bool TryCopyRepositoryLink(IUiServices ui, out string message)
+    {
+        var copied = ui.CopyText(RepositoryLink);
+        message = copied ? $"已复制仓库链接：{RepositoryLink}" : "复制失败，请稍后重试或手动复制仓库链接。";
+        return copied;
+    }
+
     public static bool TryValidateHttpsUrl(string? url, out Uri? uri, out string? error)
     {
         uri = null;
@@ -277,13 +284,13 @@ public sealed class SettingsViewModel : ObservableObject
             return false;
         }
 
-        var trimmed = url.Trim();
-        if (trimmed.Any(char.IsControl))
+        if (url.Any(char.IsControl))
         {
             error = "链接地址包含无效控制字符。";
             return false;
         }
 
+        var trimmed = url.Trim();
         if (!trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             || !Uri.TryCreate(trimmed, UriKind.Absolute, out var parsed)
             || !string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
@@ -311,7 +318,10 @@ public sealed class SettingsViewModel : ObservableObject
                 UseShellExecute = true
             };
             if (starter != null) starter(psi);
-            else Process.Start(psi);
+            else
+            {
+                using var process = Process.Start(psi);
+            }
             error = null;
             return true;
         }

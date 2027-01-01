@@ -12,17 +12,68 @@ RimArcho is preserved in notices/rimarcho-mit.txt.
 SteamKit2 3.5.0 (unmodified; GNU LGPL 2.1):
 https://github.com/SteamRE/SteamKit/tree/49387aec55c24104946af7a7b160148358e538b4
 WorkshopVault references SteamKit2 3.5.0 unmodified as a NuGet dependency.
-To relink or rebuild WorkshopVault against a replacement SteamKit2 library,
-see the project files and build/publish commands in README.md ("LGPL 2.1 relinking").
+Single-file Windows releases bundle the assembly. To use a replacement,
+update the reference, then rebuild and republish the executable.
+Framework-dependent builds keep SteamKit2 in a separate DLL that can be
+replaced with a compatible build. See README.md ("LGPL 2.1 relinking")
+for the project files and build commands.
 
 protobuf-net and protobuf-net.Core 3.4.30, Marc Gravell (Apache 2.0):
 https://github.com/protobuf-net/protobuf-net/tree/f24c4c97bb146d763425a04b6b8dd7fd89219ef3
 ZstdSharp.Port 0.8.8 (MIT):
 https://github.com/oleg-st/ZstdSharp/tree/2cd0c019693bc786a5fe5c3be94e107b24e7267e
-System.IO.Hashing, System.Security.Cryptography.ProtectedData, .NET runtime (MIT):
+System.IO.Hashing 10.0.12, System.Security.Cryptography.ProtectedData 10.0.0
+and the .NET runtime (MIT, see notices/dotnet.txt)
+https://github.com/dotnet/runtime
+QRCoder transitive dependencies in the net10.0 headless CLI (MIT, see notices/dotnet.txt)
+System.Drawing.Common 6.0.0 and Microsoft.Win32.SystemEvents 6.0.0
 https://github.com/dotnet/runtime
 QRCoder 1.9.0 (MIT):
 https://github.com/Shane32/QRCoder/tree/9bfb5c881abce1ea64145ac14195929468c7fbdd
-Windows Desktop runtime and WPF (MIT):
+Windows Desktop runtime and WPF (Windows desktop builds only, MIT)
 https://github.com/dotnet/wpf
 https://github.com/dotnet/winforms
+
+Unicode character case folding data (Unicode License v3)
+https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt
+WorkshopVault uses the common and full mappings after decomposition.
+
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2027 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.

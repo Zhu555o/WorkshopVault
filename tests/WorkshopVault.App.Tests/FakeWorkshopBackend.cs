@@ -8,7 +8,16 @@ namespace WorkshopVault.App.Tests;
 internal sealed class FakeWorkshopBackend : IWorkshopBackend
 {
     public WorkshopOptions Options { get; set; } = new() { DataDirectory = Path.Combine(Path.GetTempPath(), "wv-test-" + Guid.NewGuid().ToString("N")) };
-    public SteamAuthStatus AuthStatus { get; set; } = new(false, true, null, 0, 0, false, null);
+    public SteamAuthStatus SessionStatus { get; private set; } = new(false, true, null, 0, 0, false, null);
+    public string? CredentialBackendName { get; set; }
+    public ICredentialStore? CredentialStore { get; set; }
+    public SteamAuthStatus? LoginResult { get; set; }
+    public int AuthStatusReads { get; private set; }
+    public SteamAuthStatus AuthStatus
+    {
+        get { AuthStatusReads++; return SessionStatus; }
+        set => SessionStatus = value;
+    }
     public bool SavedLogin { get; set; }
     public string? SavedAccount { get; set; }
     public int ClearedCacheCount { get; set; } = 3;
@@ -50,18 +59,25 @@ internal sealed class FakeWorkshopBackend : IWorkshopBackend
 
     public async Task LoginWithQrAsync(ILoginPrompt prompt, bool remember, CancellationToken ct = default)
     {
+        if (remember && CredentialStore != null) CredentialStoreFactory.VerifyRememberAvailable(CredentialStore);
         LoginQrCalls++;
         await prompt.OnQrCodeAsync("https://s.team/q/1/123456", ct);
         await prompt.OnQrClosedAsync(ct);
-        AuthStatus = new(true, false, "qruser", 76561198000000002, 1, remember, remember ? "qruser" : null);
+        AuthStatus = LoginResult ?? new(true, false, "qruser", 76561198000000002, 1, remember, remember ? "qruser" : null);
         if (remember) { SavedLogin = true; SavedAccount = "qruser"; }
+    }
+
+    public Task LoginWithPasswordPromptAsync(string username, Func<string> readPassword, ILoginPrompt prompt, bool remember, CancellationToken ct = default)
+    {
+        if (remember && CredentialStore != null) CredentialStoreFactory.VerifyRememberAvailable(CredentialStore);
+        return LoginWithCredentialsAsync(username, readPassword(), prompt, remember, ct);
     }
 
     public async Task LoginWithCredentialsAsync(string username, string password, ILoginPrompt prompt, bool remember, CancellationToken ct = default)
     {
         LoginCredCalls++;
         _ = await prompt.GetDeviceCodeAsync(false, ct);
-        AuthStatus = new(true, false, username, 76561198000000003, 1, remember, remember ? username : null);
+        AuthStatus = LoginResult ?? new(true, false, username, 76561198000000003, 1, remember, remember ? username : null);
         if (remember) { SavedLogin = true; SavedAccount = username; }
     }
 
@@ -174,12 +190,18 @@ internal sealed class FakeUiServices : IUiServices
     public bool SettingsDialogResult { get; set; } = true;
     public List<string> Messages { get; } = [];
     public string? CopiedText { get; set; }
+    public bool CopySucceeds { get; set; } = true;
 
     public string? PickFolder(string title, string? initialDirectory) => NextFolder;
     public string? PickSaveJsonFile(string defaultFileName) => NextSaveFile;
     public void OpenFolder(string path) { }
     public void OpenUrl(string url) { }
-    public void CopyText(string text) => CopiedText = text;
+    public bool CopyText(string text)
+    {
+        if (!CopySucceeds) return false;
+        CopiedText = text;
+        return true;
+    }
     public void ShowMessage(string title, string message, bool isError = false) => Messages.Add($"{title}: {message}");
     public bool Confirm(string title, string message) => ConfirmResult;
     public Task<bool> ShowLoginDialogAsync() => Task.FromResult(LoginDialogResult);

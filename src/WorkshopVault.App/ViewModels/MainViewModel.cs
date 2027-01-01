@@ -86,12 +86,13 @@ public sealed class MainViewModel : ObservableObject
         ExportHistoryCommand = new RelayCommand(ExportHistoryJson, () => _allRevisions.Count > 0);
         DownloadSelectedRevisionsCommand = new RelayCommand(EnqueueSelectedRevisions, () => HasCurrentItem);
         DownloadSingleRevisionCommand = new RelayCommand(EnqueueSingleRevision, () => HasCurrentItem && _selectedRevision != null);
+        DownloadLatestCommand = new RelayCommand(EnqueueLatest, () => _currentItem?.IsLegacyUgc == true);
         CompareSelectedRevisionsCommand = new AsyncRelayCommand(CompareSelectedTwoAsync, () => HasCurrentItem, ex => HandleError("差异对比失败", ex));
         VerifyLocalDirCommand = new AsyncRelayCommand(VerifySelectedRevisionAsync, () => HasCurrentItem, ex => HandleError("校验失败", ex));
         BrowseOutputDirCommand = new RelayCommand(BrowseOutputDirectory);
-        CopyItemIdCommand = new RelayCommand(() => { if (_currentItem != null) { _ui.CopyText(_currentItem.PublishedFileId.ToString()); StatusMessage = "已复制物品 ID"; } }, () => HasCurrentItem);
-        CopyManifestCommand = new RelayCommand(() => { if (_currentItem?.HasDepotManifest == true) { _ui.CopyText(_currentItem.HContentFile.ToString()); StatusMessage = "已复制最新 Manifest ID"; } }, () => _currentItem?.HasDepotManifest == true);
-        CopySelectedManifestCommand = new RelayCommand(() => { if (_selectedRevision?.HasManifest == true) { _ui.CopyText(_selectedRevision.ManifestId.ToString()); StatusMessage = "已复制所选版本 Manifest ID"; } }, () => _selectedRevision?.HasManifest == true);
+        CopyItemIdCommand = new RelayCommand(() => CopyId(_currentItem?.PublishedFileId, "物品 ID"), () => HasCurrentItem);
+        CopyManifestCommand = new RelayCommand(() => CopyId(_currentItem?.HContentFile, "最新 Manifest ID"), () => _currentItem?.HasDepotManifest == true);
+        CopySelectedManifestCommand = new RelayCommand(() => CopyId(_selectedRevision?.ManifestId, "所选版本 Manifest ID"), () => _selectedRevision?.HasManifest == true);
         OpenItemUrlCommand = new RelayCommand(() => { if (_currentItem != null) _ui.OpenUrl(Format.WorkshopUrl(_currentItem.PublishedFileId)); }, () => HasCurrentItem);
         SelectAllRevisionsCommand = new RelayCommand(() => { foreach (var r in Revisions) r.IsSelected = true; });
         ClearRevisionSelectionCommand = new RelayCommand(() => { foreach (var r in _allRevisions) r.IsSelected = false; });
@@ -143,6 +144,7 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand ExportHistoryCommand { get; }
     public RelayCommand DownloadSelectedRevisionsCommand { get; }
     public RelayCommand DownloadSingleRevisionCommand { get; }
+    public RelayCommand DownloadLatestCommand { get; }
     public AsyncRelayCommand CompareSelectedRevisionsCommand { get; }
     public AsyncRelayCommand VerifyLocalDirCommand { get; }
     public RelayCommand BrowseOutputDirCommand { get; }
@@ -420,14 +422,14 @@ public sealed class MainViewModel : ObservableObject
 
             if (!st.IsAnonymous)
             {
-                var savedName = _backend.GetSavedAccountName();
+                var expectedAccount = st.AccountName;
                 var canUseSaved = _settings.AutoLoginWithSavedAccount &&
-                                  _backend.HasSavedLogin() &&
-                                  (string.IsNullOrEmpty(st.AccountName) ||
-                                   string.Equals(savedName, st.AccountName, StringComparison.OrdinalIgnoreCase));
+                                  st.HasSavedLogin &&
+                                  (string.IsNullOrEmpty(expectedAccount) ||
+                                   string.Equals(st.SavedAccountName, expectedAccount, StringComparison.OrdinalIgnoreCase));
                 if (canUseSaved)
                 {
-                    await _backend.LoginWithSavedAsync();
+                    await LoginWithSavedAccountAsync(expectedAccount);
                     _dispatcher.Post(RefreshAuthDisplay);
                     return;
                 }
@@ -438,7 +440,7 @@ public sealed class MainViewModel : ObservableObject
                     "Steam 登录会话已断开，请重新登录后再继续（已阻止自动降级为匿名模式）。");
             }
 
-            if (_settings.AutoLoginWithSavedAccount && _backend.HasSavedLogin())
+            if (_settings.AutoLoginWithSavedAccount && st.HasSavedLogin)
             {
                 try
                 {
@@ -459,6 +461,29 @@ public sealed class MainViewModel : ObservableObject
         finally
         {
             _connectGate.Release();
+        }
+    }
+
+    private async Task LoginWithSavedAccountAsync(string? expectedAccount)
+    {
+        if (_backend is WorkshopClientBackend realBackend)
+        {
+            await realBackend.Client.LoginWithSavedAsync(expectedAccount);
+            return;
+        }
+
+        await _backend.LoginWithSavedAsync();
+        if (!string.IsNullOrEmpty(expectedAccount))
+        {
+            var current = _backend.AuthStatus;
+            if (current.IsAnonymous ||
+                !string.Equals(current.AccountName, expectedAccount, StringComparison.OrdinalIgnoreCase))
+            {
+                try { await _backend.LogoutAsync(); } catch { }
+                throw new WorkshopException(
+                    WorkshopErrorKind.RequiresLogin,
+                    $"Steam 保存凭据所属账号（{current.AccountName ?? "匿名"}）与断线前账号（{expectedAccount}）不一致，请重新登录。");
+            }
         }
     }
 
@@ -632,6 +657,20 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
+    private void CopyId(ulong? id, string label)
+    {
+        if (id is null or 0 or ulong.MaxValue) return;
+        StatusMessage = _ui.CopyText(id.Value.ToString()) ? $"已复制{label}" : "复制失败，请稍后重试。";
+    }
+
+    private void EnqueueLatest()
+    {
+        if (_currentItem is not { IsLegacyUgc: true } item) return;
+        EnqueueSingle(item, null, item.TimeUpdated);
+        StatusMessage = "已将最新版本加入下载队列";
+        SelectedTabIndex = 3;
+    }
+
     public void EnqueueSelectedRevisions()
     {
         if (_currentItem == null) return;
@@ -644,11 +683,11 @@ public sealed class MainViewModel : ObservableObject
         }
 
         var enqueued = 0;
+        var legacyHandles = _currentItem.IsLegacyUgc ? new HashSet<ulong>() : null;
         foreach (var row in targets)
         {
-            if (_currentItem.HasDepotManifest && !row.HasManifest) continue;
-            var manifest = _currentItem.IsLegacyUgc ? (ulong?)null : row.ManifestId;
-            EnqueueSingle(_currentItem, manifest, row.UpdatedAt);
+            if (!row.HasManifest || legacyHandles?.Add(row.ManifestId) == false) continue;
+            EnqueueSingle(_currentItem, row.ManifestId, row.UpdatedAt);
             enqueued++;
         }
 
@@ -658,19 +697,20 @@ public sealed class MainViewModel : ObservableObject
             return;
         }
         StatusMessage = $"已将 {enqueued} 个下载任务加入队列";
+        if (enqueued < targets.Count)
+            StatusMessage += $"，已跳过 {targets.Count - enqueued} 个无有效 Manifest ID 或重复的版本";
         SelectedTabIndex = 3;
     }
 
     private void EnqueueSingleRevision()
     {
         if (_currentItem == null || _selectedRevision == null) return;
-        if (_currentItem.HasDepotManifest && !_selectedRevision.HasManifest)
+        if (!_selectedRevision.HasManifest)
         {
             _ui.ShowMessage("无法下载", "所选版本没有有效的 Manifest ID。");
             return;
         }
-        var manifest = _currentItem.IsLegacyUgc ? (ulong?)null : _selectedRevision.ManifestId;
-        EnqueueSingle(_currentItem, manifest, _selectedRevision.UpdatedAt);
+        EnqueueSingle(_currentItem, _selectedRevision.ManifestId, _selectedRevision.UpdatedAt);
         StatusMessage = $"已将版本 {_selectedRevision.ManifestText} 加入下载队列";
         SelectedTabIndex = 3;
     }
@@ -1044,6 +1084,7 @@ public sealed class MainViewModel : ObservableObject
         ExportHistoryCommand.RaiseCanExecuteChanged();
         DownloadSelectedRevisionsCommand.RaiseCanExecuteChanged();
         DownloadSingleRevisionCommand.RaiseCanExecuteChanged();
+        DownloadLatestCommand.RaiseCanExecuteChanged();
         CompareSelectedRevisionsCommand.RaiseCanExecuteChanged();
         VerifyLocalDirCommand.RaiseCanExecuteChanged();
         CopyItemIdCommand.RaiseCanExecuteChanged();

@@ -1,4 +1,3 @@
-using System.Text;
 using WorkshopVault.App.Cli;
 
 namespace WorkshopVault.App;
@@ -26,42 +25,44 @@ public static class Program
         return app.Run();
     }
 
-    private static int RunCli(string[] args)
+    internal static int RunCli(string[] args, ConsoleHost.INativeConsole? native = null)
     {
-        using var console = ConsoleHost.Acquire();
-        using var cts = new CancellationTokenSource();
-        ConsoleCancelEventHandler onCancel = (_, e) =>
-        {
-            e.Cancel = true;
-            try { cts.Cancel(); } catch (ObjectDisposedException) { }
-        };
-
-        try { Console.CancelKeyPress += onCancel; }
-        catch (Exception) { /* No console attached (e.g. redirected from a GUI parent). */ }
-
-        int exitCode;
         try
         {
-            var runner = new CliRunner(
-                Console.Out,
-                Console.Error,
-                Console.In,
-                new SystemConsoleInteraction(console.IsInteractive, console.ErrorIsInteractive));
-            exitCode = runner.RunAsync(args, cts.Token).GetAwaiter().GetResult();
-        }
-        catch (Exception ex)
-        {
-            try { Console.Error.WriteLine("fatal: " + ex.Message); } catch { }
-            exitCode = CliExitCodes.Failure;
-        }
-        finally
-        {
-            try { Console.CancelKeyPress -= onCancel; } catch { }
-            try { Console.Out.Flush(); } catch { }
-            try { Console.Error.Flush(); } catch { }
-        }
+            using var console = ConsoleHost.Acquire(native);
+            using var cts = new CancellationTokenSource();
+            ConsoleCancelEventHandler onCancel = (_, e) =>
+            {
+                e.Cancel = true;
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            };
 
-        return exitCode;
+            try { Console.CancelKeyPress += onCancel; }
+            catch (Exception) { /* No console attached (e.g. redirected from a GUI parent). */ }
+            try
+            {
+                var runner = new CliRunner(
+                    Console.Out,
+                    Console.Error,
+                    Console.In,
+                    new SystemConsoleInteraction(console.InputIsInteractive, console.ErrorIsInteractive));
+                return runner.RunAsync(args, cts.Token).GetAwaiter().GetResult();
+            }
+            catch (Exception ex) when (ex is not IOException)
+            {
+                Console.Error.WriteLine("fatal: " + ex.Message);
+                return CliExitCodes.Failure;
+            }
+            finally
+            {
+                try { Console.CancelKeyPress -= onCancel; } catch { }
+            }
+        }
+        catch (Exception)
+        {
+            // Console acquisition, output or teardown failed. No stream is safe for diagnostics.
+            return CliExitCodes.Failure;
+        }
     }
 }
 

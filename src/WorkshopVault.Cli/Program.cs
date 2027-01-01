@@ -33,7 +33,8 @@ public static class Program
                 Console.Out,
                 Console.Error,
                 Console.In,
-                new SystemConsoleInteraction(!Console.IsOutputRedirected, !Console.IsErrorRedirected));
+                new SystemConsoleInteraction(!Console.IsInputRedirected, !Console.IsErrorRedirected),
+                headless: true);
             exitCode = runner.RunAsync(args, cts.Token).GetAwaiter().GetResult();
         }
         catch (Exception ex)

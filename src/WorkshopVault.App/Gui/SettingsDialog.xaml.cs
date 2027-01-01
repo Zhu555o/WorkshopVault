@@ -51,9 +51,9 @@ public partial class SettingsDialog : Window
 
     private void CopyRepository_Click(object sender, RoutedEventArgs e)
     {
-        _ui.CopyText(_vm.RepositoryLink);
-        AboutStatusText.Foreground = (System.Windows.Media.Brush)FindResource("M3SuccessBrush");
-        AboutStatusText.Text = $"已复制仓库链接：{_vm.RepositoryLink}";
+        var copied = _vm.TryCopyRepositoryLink(_ui, out var message);
+        AboutStatusText.Foreground = (System.Windows.Media.Brush)FindResource(copied ? "M3SuccessBrush" : "M3ErrorBrush");
+        AboutStatusText.Text = message;
         AboutStatusText.Visibility = Visibility.Visible;
     }
 

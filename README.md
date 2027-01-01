@@ -1,26 +1,33 @@
 # WorkshopVault
 
-[English](README.md) | [简体中文](README.zh-CN.md) | [Engineering Handover (`docs/HANDOVER.md`)](docs/HANDOVER.md)
+[English](README.md) | [简体中文](README.zh-CN.md) | [Engineering Handover (`docs/HANDOVER.md`)](docs/HANDOVER.md) | [Audit Log (`docs/AUDIT_LOG.md`)](docs/AUDIT_LOG.md)
 
 A standalone Windows Steam Workshop historical version browser, manifest diff viewer, and downloader built as a single dual-mode `.NET 10` executable (`WorkshopVault.exe`) — featuring a pure-WPF **Material Design 3** dark tonal desktop GUI and a scriptable CLI. Extracted and generalized from the RimArcho Steam Connector (RSC) download engine.
 
 > [!WARNING]
 > **AI-Generated Content Notice (AI 创作警告)**
 >
-> Substantial portions of this repository — including the generalized SteamKit2 engine refactoring, authentication/session state machine, WPF Material Design 3 desktop UI, CLI, automated test suite, and documentation — were authored and reviewed with AI assistance (**Antigravity** / Gemini multi-agent swarm) under human direction.
+> Substantial portions of this repository — including the generalized SteamKit2 engine refactoring, authentication/session state machine, WPF Material Design 3 desktop UI, CLI, automated test suite, and documentation — were authored and reviewed with AI assistance (**Antigravity** / Gemini multi-agent swarm and **Codex** / GPT-6.3-Astra) under human direction.
 >
-> - All **118 automated unit/loopback/CLI smoke tests** pass offline (83 Core + 30 App + 5 CLI), desktop layouts were verified against synthetic renders, and **anonymous live E2E tests** against real Steam Workshop passed (covering Harmony history/search/diff/delta-reuse download/verify, 100+ item collections, batch downloads, and legacy `file_url` UGC downloads).
-> - **Authenticated live end-to-end validation (real Steam accounts, Steam Guard, DPAPI persistence, and private/friends-only items) as well as live Linux/macOS keyring daemon tests still require manual runs on real hosts.**
+> - All seven [Round 5 fixes](docs/HANDOVER.md#72-round-5) (R5-H01 through R5-L03) and all confirmed findings from [Review Round 1](docs/HANDOVER.md#73-review-round-1), [Round 2](docs/HANDOVER.md#74-review-round-2), [Round 3](docs/HANDOVER.md#75-review-round-3), and [Round 4](docs/HANDOVER.md#76-review-round-4) are fixed. All local gates passed on 2027-01-02; five deferred boundary findings from the final read-only audit (`r5-review-07`) are tracked in [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md).
+> - Windows Release passed **446/446** offline tests (362 Core + 77 App + 7 CLI). Ubuntu 24.04 under WSL passed **362/362** Core tests using the Release assembly and Linux .NET 10.0.16. Platform-specific checks run only on their target OS. Earlier checks covered desktop layouts with synthetic data and **anonymous live E2E tests** against the Steam Workshop (covering Harmony history/search/diff/delta-reuse download/verify, 100+ item collections, batch downloads, and legacy `file_url` UGC downloads).
+> - **Authenticated live end-to-end validation (real Steam accounts, Steam Guard, DPAPI persistence, and private/friends-only items) as well as native APFS and live Linux/macOS keyring tests still require manual runs on real hosts.**
 > - Please review the source code, verify release SHA-256 checksums, and use Steam account credentials and downloaded artifacts at your own discretion.
 
 ## Features
 
-- **Universal Steam Workshop support**: Automatically resolves `consumer_appid` and workshop depots for any Steam Workshop game, supports Workshop Collections batch downloads, and supports legacy non-depot `file_url` UGC items (with `If-Range`/ETag resume and HTTPS downgrade protection).
+- **Universal Steam Workshop support**: Automatically resolves `consumer_appid` and workshop depots for any Steam Workshop game, supports Workshop Collections batch downloads, and supports legacy non-depot `file_url` UGC items (with `If-Range` resume tied to the original and final URL digests, partial-file integrity checks, and HTTPS downgrade protection). Legacy downloads check sanitized names using Unicode compatibility decomposition and full case folding. Matches for `.workshopvault-meta.json` and the `.wv-` prefix become `item-{publishedFileId}.bin`. Other names keep their sanitized spelling. Only strong ASCII ETags qualify for `If-Range`. A non-ASCII tag forces a full restart.
 - **High-speed RSC download engine**: CM server cache (`DirectoryCache`), HTTPS-only CDN pool with EWMA latency scoring (`CdnPool`), lazy CDN auth tokens (`ServerAccess`), adaptive 4–24 chunk concurrency window (`TransferWindow`), anonymous single-flight LRU cache (`PublicCache`), exclusive-locked `.partial` resume (`PartialStore`), delta chunk reuse from existing local directories, and SHA-1 integrity + path-traversal/symlink safety (`FileMaterializer`).
-- **Full change history & strict manifest pinning**: Paginated `GetChangeHistory` with a local SHA-256-sealed history cache (`%LOCALAPPDATA%\WorkshopVault\history`), BBCode stripping, instant search, JSON export, and strict `manifest_id` pinning (never silently falls back to `latest`).
+- **Full change history & strict manifest pinning**: Paginated `GetChangeHistory` with a local SHA-256-sealed history cache (`<data-dir>/history`), BBCode stripping, instant search, JSON export, and strict `manifest_id` pinning (never silently falls back to `latest`).
+- Manifest requests, depot keys, CDN tokens and downloads share one Steam connection. A retired session cannot send its requests over a replacement connection.
 - **Manifest diff**: Compare any two historical manifests with Added / Modified / Removed counts, estimated incremental download size, and filterable file paths.
 - **Cross-platform headless CLI (experimental)**: In addition to the Windows dual-mode `WorkshopVault.exe`, `src/WorkshopVault.Cli/` builds a WPF-free `net10.0` CLI (`WorkshopVault.Cli`) targeting Windows (DPAPI), Linux (Secret Service via `secret-tool`), and macOS (Keychain via `/usr/bin/security`), built and smoke-tested on Linux/macOS via GitHub Actions CI. Live Linux/macOS daemon tests are still pending real hosts.
 - **Anonymous & authenticated Steam sessions**: Anonymous by default; optional QR code login or username/password + Steam Guard (Email, TOTP, mobile confirmation) persisted via native OS credential stores (Windows DPAPI `CurrentUser` / Linux Secret Service / macOS Keychain; fail-closed if unavailable). Authenticated sessions work across **all** operations (`details`, `collection`, `history`, `compare`, `download`, `verify`) and never silently downgrade to anonymous on disconnect.
+- With `login --remember`, the backend checks storage before requesting a password or QR approval. An unreadable record blocks replacement. Use `logout` to remove it explicitly.
+  - **Windows** checks that linked DPAPI directories are accessible. Logout reports an error if the path is inaccessible, a directory or a reparse point. Only confirmed absence counts as an empty store.
+  - **Linux** keeps path spellings distinct. A lookup must be valid UTF-8 and fit in 65,536 bytes including trailing whitespace. Automatic removal requires matching credentials and exactly one complete `secret-tool search --all` attribute block matching the service and account. Explicit logout clears all matching unlocked entries. It can remove oversized secrets even when stdout is truncated, provided the search confirms a match and stderr contains only complete metadata within the 132,096-byte capture limit.
+  - **macOS** stores active logins under `steam-login-v2-*` after resolving links. Each path segment uses NFC on a case-sensitive parent volume and full Unicode case folding with NFC on a case-insensitive one. Equivalent spellings share the v2 key, lock and retirement marker. A private marker permanently disables fallback after migration. It records only original-spelling `steam-login-v1-*` keys before deletion so logout can retry failed cleanup through another alias.
+- On Windows, console cleanup checks all three standard streams before closing any replacement handle. A failed read keeps the handles open. The host detaches only after every replacement closes successfully.
 - **Dual-mode single-file executable**:
   - **Material Design 3 Desktop GUI** (no arguments or `--gui` / `-g`): Windows 11 native dark titlebar, left M3 Navigation Rail, top search pill, Hero summary card with Assist Chips, master-detail History + Changelog Reader, Diff view, Collection batch view, and tonal Download Queue cards.
   - **Scriptable CLI** (any command): Clean `--json` and `--ndjson` output modes for automation.
@@ -39,7 +46,17 @@ Double-click `WorkshopVault.exe` (or run `WorkshopVault.exe --gui`):
 4. **下载队列 (Download Queue)**: Monitor phase, progress bar, speed, and reused-chunk savings on individual M3 cards; open output folders, retry failed transfers, or cancel active jobs.
 5. **设置与关于 (Settings & About)**: Configure output directory, folder naming templates (`{id}`, `{title}`, `{manifest}`, `{date}`, `{appid}` + `/` subfolders) with live preview, concurrency & safety limits, delta reuse basis directory, proxy, `.workshopvault-meta.json` sidecar toggle, cache cleanup, bundled license notices, and the About tab with the GitHub repository link.
 
-User preferences are stored in `%LOCALAPPDATA%\WorkshopVault\settings.json`.
+## Data and settings
+
+Both entry points use the following default data directories.
+
+| Platform | Default directory |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\WorkshopVault` |
+| Linux | `$XDG_DATA_HOME/WorkshopVault` when the variable is an absolute path, otherwise `~/.local/share/WorkshopVault` |
+| macOS | `~/Library/Application Support/WorkshopVault` |
+
+`settings.json` stays in the default directory. `--data-dir` changes the cache, history and saved-login scope for the command. Run `WorkshopVault.Cli status --json` to check `dataDirectory` and `settingsPath`.
 
 ## CLI Usage
 
@@ -95,12 +112,22 @@ WorkshopVault.exe collection https://steamcommunity.com/sharedfiles/filedetails/
 
 ## Build, Test & Publish
 
-Requires the **.NET 10 SDK** on Windows x64.
+Use the **.NET 10 SDK** on Windows, Linux or macOS for the headless CLI and Core tests. The WPF desktop app, App tests and full solution require Windows. The single-file desktop release targets Windows x64.
+
+```sh
+dotnet build src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release
+dotnet test tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release
+dotnet test tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release
+```
 
 ```powershell
-# Build & test everything (118 tests: 83 Core + 30 App + 5 CLI)
-dotnet build WorkshopVault.sln
-dotnet test WorkshopVault.sln
+# Build and test all 446 cases (362 Core + 77 App + 7 CLI)
+dotnet build WorkshopVault.sln -c Debug -m:1 -nodeReuse:false
+dotnet build WorkshopVault.sln -c Release -m:1 -nodeReuse:false
+Remove-Item Env:http_proxy, Env:https_proxy, Env:HTTP_PROXY, Env:HTTPS_PROXY -ErrorAction SilentlyContinue
+dotnet test tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release --no-build
+dotnet test tests/WorkshopVault.App.Tests/WorkshopVault.App.Tests.csproj -c Release --no-build
+dotnet test tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release --no-build
 
 # Single-file self-contained Release executable -> dist\WorkshopVault.exe
 dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-x64 -o dist
@@ -115,7 +142,8 @@ See [docs/HANDOVER.md](docs/HANDOVER.md) for architecture details, concurrency i
 ## Contributors & Acknowledgments
 
 - **[Zhu555o](https://github.com/Zhu555o)** — Project Lead, Product Direction, Licensing & Release Management.
-- **Antigravity (Google DeepMind AI Assistant)** — AI Co-Author & Multi-Agent Engineering Swarm (RSC engine extraction & generalization, authentication/session state machine, cross-platform credential stores & headless CLI, pure-WPF Material Design 3 UI redesign, CI/CD workflow, 118-test suite, live anonymous E2E & multi-round independent code/visual review, documentation).
+- **Antigravity (Google DeepMind AI Assistant)** — AI Co-Author & Multi-Agent Engineering Swarm (RSC engine extraction & generalization, authentication/session state machine, cross-platform credential stores & headless CLI, pure-WPF Material Design 3 UI redesign, CI/CD workflow, original test suite, live anonymous E2E & multi-round independent code/visual review, orchestration & documentation).
+- **Codex (OpenAI Codex / GPT-6.3-Astra)** — AI Contributor & Independent Reviewer (multi-round adversarial read-only audits, Round 5 & Review Rounds 1–4 Shift Left hardening fixes, cross-platform credential store & Unicode 17.0 case-folding isolation, console handle & Steam generation-binding fixes, and regression test expansion to 446 cases).
 - **Upstream & Third-Party Credits**:
   - **Touman Lin** — Original [RimArcho](https://github.com/ToumanLin/RimArcho/tree/master/connector) Steam Connector (`connector/`, MIT License), preserved in [`notices/rimarcho-mit.txt`](notices/rimarcho-mit.txt).
   - **SteamKit2 Contributors** — [SteamKit2 3.5.0](https://github.com/SteamRE/SteamKit) (GNU LGPL 2.1).
@@ -131,11 +159,12 @@ Portions derived from [RimArcho](https://github.com/ToumanLin/RimArcho/tree/mast
 
 1. Build your replacement `SteamKit2` assembly (matching the `net10.0` target framework and public API surface).
 2. In `src/WorkshopVault.Core/WorkshopVault.Core.csproj`, replace `<PackageReference Include="SteamKit2" Version="3.5.0" />` with `<Reference Include="SteamKit2"><HintPath>path\to\SteamKit2.dll</HintPath></Reference>` (or point to a local NuGet feed with your replacement package version).
-3. Rebuild and publish:
+3. The single-file Windows executable bundles SteamKit2. Rebuild and republish it after changing the reference.
    ```powershell
    dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-x64 -o dist
    ```
-   Or build framework-dependent without bundling into a single file:
+   Framework-dependent builds keep SteamKit2 in a separate assembly. Build either entry point as needed.
    ```powershell
    dotnet build src/WorkshopVault.App/WorkshopVault.App.csproj -c Release
+   dotnet build src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release
    ```

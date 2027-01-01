@@ -65,14 +65,14 @@ public static class LicenseText
 
         Upstream & third-party components:
           * RimArcho connector/ (portions) — MIT License, Copyright (c) 2026 Touman Lin (notices/rimarcho-mit.txt)
-          * SteamKit2 3.5.0 — GNU LGPL 2.1 (unmodified, dynamically linked; see 'Relinking' in README.md)
+          * SteamKit2 3.5.0 — GNU LGPL 2.1 (unmodified NuGet package)
           * protobuf-net / protobuf-net.Core 3.4.30 — Apache License 2.0
           * ZstdSharp.Port 0.8.8 — MIT
           * QRCoder 1.9.0 — MIT
-          * .NET runtime, WPF and Windows Desktop runtime — MIT
+          * .NET runtime and libraries — MIT (Windows desktop builds also use WPF)
 
-        LGPL 2.1: you may replace SteamKit2 with your own build. Source links and instructions are in
-        notices/sources.txt and README.md ("LGPL 2.1 relinking").
+        To relink SteamKit2 in a single-file build, rebuild and republish with your replacement.
+        See notices/sources.txt and README.md ("LGPL 2.1 relinking").
         """;
 
     public static string Full()

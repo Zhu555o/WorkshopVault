@@ -11,6 +11,8 @@ public interface IWorkshopBackend : IAsyncDisposable
 {
     WorkshopOptions Options { get; }
     SteamAuthStatus AuthStatus { get; }
+    SteamAuthStatus SessionStatus { get; }
+    string? CredentialBackendName { get; }
 
     bool HasSavedLogin();
     string? GetSavedAccountName();
@@ -19,6 +21,8 @@ public interface IWorkshopBackend : IAsyncDisposable
     Task ConnectAnonymousAsync(CancellationToken ct = default);
     Task LoginWithSavedAsync(CancellationToken ct = default);
     Task LoginWithQrAsync(ILoginPrompt prompt, bool remember, CancellationToken ct = default);
+    /// <summary>Validate the configured store before reading a password when remembering a login.</summary>
+    Task LoginWithPasswordPromptAsync(string username, Func<string> readPassword, ILoginPrompt prompt, bool remember, CancellationToken ct = default);
     Task LoginWithCredentialsAsync(string username, string password, ILoginPrompt prompt, bool remember, CancellationToken ct = default);
     Task LogoutAsync(CancellationToken ct = default);
 
@@ -46,6 +50,8 @@ public sealed class WorkshopClientBackend(WorkshopVaultClient client) : IWorksho
     public WorkshopVaultClient Client { get; } = client;
     public WorkshopOptions Options => Client.Options;
     public SteamAuthStatus AuthStatus => Client.AuthStatus;
+    public SteamAuthStatus SessionStatus => Client.SessionStatus;
+    public string? CredentialBackendName => CredentialStoreFactory.GetBackendName(Client.AuthService.CredentialStore);
 
     public bool HasSavedLogin() => Client.HasSavedLogin();
     public string? GetSavedAccountName() => Client.GetSavedAccountName();
@@ -54,6 +60,8 @@ public sealed class WorkshopClientBackend(WorkshopVaultClient client) : IWorksho
     public Task ConnectAnonymousAsync(CancellationToken ct = default) => Client.ConnectAnonymousAsync(ct);
     public Task LoginWithSavedAsync(CancellationToken ct = default) => Client.LoginWithSavedAsync(ct);
     public Task LoginWithQrAsync(ILoginPrompt prompt, bool remember, CancellationToken ct = default) => Client.LoginWithQrAsync(prompt, remember, ct);
+    public Task LoginWithPasswordPromptAsync(string username, Func<string> readPassword, ILoginPrompt prompt, bool remember, CancellationToken ct = default) =>
+        Client.LoginWithPasswordPromptAsync(username, readPassword, prompt, remember, ct);
     public Task LoginWithCredentialsAsync(string username, string password, ILoginPrompt prompt, bool remember, CancellationToken ct = default) =>
         Client.LoginWithCredentialsAsync(username, password, prompt, remember, ct);
     public Task LogoutAsync(CancellationToken ct = default) => Client.LogoutAsync(ct);

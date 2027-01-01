@@ -23,12 +23,9 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
     private readonly CdnTiming _cdnTiming;
     private readonly HttpClient _legacyHttp;
     private readonly SteamConfiguration _steamConfig;
-    private readonly SteamClient _steamClient;
-    private readonly CallbackManager _callbacks;
-    private readonly CancellationTokenSource _lifetimeCts = new();
+    private SteamClient _steamClient;
+    private ISessionTransport _transport;
     private readonly SemaphoreSlim _connectLock = new(1, 1);
-    private readonly ConcurrentDictionary<(uint AppId, uint DepotId), Lazy<Task<DepotContext>>> _depotCache = new();
-    private readonly ConcurrentDictionary<uint, Lazy<Task<uint>>> _workshopDepotIds = new();
     private readonly object _sessionSync = new();
 
     private enum ConnectionPhase
@@ -45,14 +42,25 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         TaskCompletionSource<uint> Tcs,
         SteamAuthService.PreparedLogOn? SavedAuth);
 
-    private Task? _callbackPump;
+    private sealed record AcknowledgedLogOn(
+        long Generation,
+        CredentialRecord? Credentials,
+        bool HasDeferredSave,
+        TaskCompletionSource? DeferredSaveDone = null);
+
+    private sealed record ActiveSavedCredentials(long Generation, CredentialRecord Credentials);
+
+    private readonly HashSet<Task> _credentialCleanups = [];
+    private readonly CancellationTokenSource _disposeCts = new();
     private long _sessionGeneration;
     private long _pendingConnectGen;
     private bool _expectingDisconnect;
+    private TaskCompletionSource? _disconnectTcs;
     private ConnectionPhase _phase = ConnectionPhase.Disconnected;
     private TaskCompletionSource? _connectedTcs;
     private LogOnAttempt? _logOnAttempt;
-    private CredentialRecord? _activeSavedCredentials;
+    private AcknowledgedLogOn? _acknowledgedLogOn;
+    private ActiveSavedCredentials? _activeSavedCredentials;
     private SessionHandle? _activeSession;
     private bool _isConnected;
     private bool _isLoggedIn;
@@ -61,15 +69,70 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
     private string? _accountName;
     private ulong _steamId;
     private uint _cellId;
-    private bool _disposed;
+    private int _disposing;
+    private Task? _disposeTask;
 
-    private sealed record DepotContext(uint AppId, uint DepotId, byte[] DepotKey, CdnPool Pool, ServerAccess Access);
-
-    internal sealed class SessionHandle(Client cdnClient, PublicCache? cache)
+    internal sealed class DepotContext(SessionHandle session, uint appId, uint depotId, byte[] depotKey, CdnPool pool)
     {
+        public SessionHandle Session { get; } = session;
+        public uint AppId { get; } = appId;
+        public uint DepotId { get; } = depotId;
+        public byte[] DepotKey { get; } = depotKey;
+        public CdnPool Pool { get; } = pool;
+        public ServerAccess Access { get; } = new(host =>
+            session.GetHandler<SteamContent>().GetCDNAuthToken(appId, depotId, host));
+    }
+
+    // Depot lookups can outlive their first waiter. Their caches, token factories
+    // and CDN client must all belong to the same immutable CM generation.
+    internal sealed class SessionHandle
+    {
+        private readonly WorkshopVaultClient _owner;
+        private readonly Client _cdn;
         private int _refCount = 1;
-        public Client CdnClient { get; } = cdnClient;
-        public PublicCache? Cache { get; } = cache;
+        public long Generation { get; }
+        public SteamClient Steam { get; }
+        public uint CellId { get; }
+        public bool IsAnonymous { get; }
+        public PublicCache? Cache { get; }
+        public ConcurrentDictionary<(uint AppId, uint DepotId), Lazy<Task<DepotContext>>> Depots { get; } = new();
+        public ConcurrentDictionary<uint, Lazy<Task<uint>>> WorkshopDepotIds { get; } = new();
+
+        public SessionHandle(WorkshopVaultClient owner, long generation, bool isAccount)
+        {
+            _owner = owner;
+            Generation = generation;
+            Steam = owner._steamClient;
+            CellId = owner._cellId;
+            IsAnonymous = !isAccount;
+            Cache = PublicCache.ForSession(isAccount, owner._options);
+            _cdn = new Client(Steam);
+        }
+
+        private void EnsureCurrent()
+        {
+            lock (_owner._sessionSync)
+            {
+                if (_owner._activeSession == this && Generation == _owner._sessionGeneration &&
+                    _owner._isConnected && _owner._isLoggedIn) return;
+            }
+            throw new WorkshopException(WorkshopErrorKind.NetworkError, "Steam session ended during the transfer. Please retry.");
+        }
+
+        public T GetHandler<T>() where T : ClientMsgHandler
+        {
+            EnsureCurrent();
+            return Steam.GetHandler<T>()!;
+        }
+
+        public Task<(IReadOnlyList<WorkshopRevision>, uint)> ReadHistoryPageAsync(ulong id, uint offset, CancellationToken ct) =>
+            VersionResolver.ReadPageAsync(GetHandler<SteamUnifiedMessages>().CreateService<PublishedFile>(),
+                id, offset, VersionResolver.MaxPageCount, _owner._options.RequestTimeout, IsAnonymous, ct);
+
+        public Client CdnClient
+        {
+            get { EnsureCurrent(); return _cdn; }
+        }
 
         public bool TryAcquire()
         {
@@ -86,19 +149,132 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         {
             if (Interlocked.Decrement(ref _refCount) == 0)
             {
-                try { CdnClient.Dispose(); } catch { }
+                try { _cdn.Dispose(); } catch { }
             }
         }
     }
 
     internal readonly struct SessionLease(SessionHandle handle) : IDisposable
     {
-        public Client CdnClient => handle.CdnClient;
-        public PublicCache? Cache => handle.Cache;
-        public void Dispose() => handle.Release();
+        public SessionHandle Session { get; } = handle;
+        public void Dispose() => Session.Release();
+    }
+
+    // Keep SteamKit I/O separate from callback ordering and session ownership.
+    internal interface ISessionTransport
+    {
+        Task<bool> PrepareDirectoryAsync(SteamConfiguration config, CancellationToken ct);
+        void Connect(ServerRecord? server, SessionCallbacks callbacks);
+        void Disconnect();
+        void LogOn(SteamAuthService.PreparedLogOn? prepared);
+        void LogOff();
+    }
+
+    // SteamKit callbacks do not carry a connection ID. One queue, pump and immutable
+    // callback target belong to exactly one Connect, even after a successful drain.
+    internal sealed class SessionCallbacks(WorkshopVaultClient owner, long generation)
+    {
+        public void Connected() => owner.HandleConnected(generation);
+        public void Disconnected(bool local) => owner.HandleDisconnected(generation, local);
+        public void LoggedOn(EResult result, uint cellId) => owner.HandleLoggedOn(generation, result, cellId);
+        public void LoggedOff(EResult result) => owner.HandleLoggedOff(generation, result);
+    }
+
+    internal sealed class SteamTransport(SteamClient client, DirectoryCache directory) : ISessionTransport, IAsyncDisposable
+    {
+        private readonly CancellationTokenSource _stop = new();
+        private readonly object _disposeSync = new();
+        private Task? _pump;
+        private Task? _disposeTask;
+
+        public Task<bool> PrepareDirectoryAsync(SteamConfiguration config, CancellationToken ct) =>
+            directory.PrepareAsync(config, ct);
+        public void Connect(ServerRecord? server, SessionCallbacks callbacks)
+        {
+            CancellationToken token;
+            lock (_disposeSync)
+            {
+                if (_disposeTask != null)
+                    throw new ObjectDisposedException(nameof(SteamTransport));
+                token = _stop.Token;
+            }
+            var pump = Task.Run(async () =>
+            {
+                var manager = new CallbackManager(client);
+                using var connected = manager.Subscribe<SteamClient.ConnectedCallback>(_ => callbacks.Connected());
+                using var disconnected = manager.Subscribe<SteamClient.DisconnectedCallback>(c => callbacks.Disconnected(c.UserInitiated));
+                using var loggedOn = manager.Subscribe<SteamUser.LoggedOnCallback>(c => callbacks.LoggedOn(c.Result, c.CellID));
+                using var loggedOff = manager.Subscribe<SteamUser.LoggedOffCallback>(c => callbacks.LoggedOff(c.Result));
+                while (!token.IsCancellationRequested)
+                {
+                    try { await manager.RunWaitCallbackAsync(token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
+                }
+            });
+            Volatile.Write(ref _pump, pump);
+            client.Connect(server);
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            TaskCompletionSource? started = null;
+            Task task;
+            lock (_disposeSync)
+            {
+                if (_disposeTask != null)
+                {
+                    task = _disposeTask;
+                }
+                else
+                {
+                    started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _disposeTask = task = started.Task;
+                }
+            }
+            if (started != null)
+                _ = RunDisposeCoreAsync(started);
+            return new ValueTask(task);
+        }
+
+        private async Task RunDisposeCoreAsync(TaskCompletionSource completion)
+        {
+            try
+            {
+                await DisposeCoreAsync().ConfigureAwait(false);
+                completion.TrySetResult();
+            }
+            catch (Exception ex)
+            {
+                completion.TrySetException(ex);
+            }
+        }
+
+        private async Task DisposeCoreAsync()
+        {
+            try { _stop.Cancel(); }
+            catch { /* Swallow callback exceptions so transport shutdown always completes. */ }
+            var pump = Volatile.Read(ref _pump);
+            if (pump != null)
+            {
+                try { await pump.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+                catch { /* The retired queue can no longer affect another generation. */ }
+            }
+            _stop.Dispose();
+        }
+
+        public void Disconnect() => client.Disconnect();
+        public void LogOn(SteamAuthService.PreparedLogOn? prepared)
+        {
+            if (prepared == null) client.GetHandler<SteamUser>()!.LogOnAnonymous();
+            else SteamAuthService.LogOnWithToken(client, prepared);
+        }
+        public void LogOff() => client.GetHandler<SteamUser>()?.LogOff();
     }
 
     public WorkshopVaultClient(WorkshopOptions? options = null, ICredentialStore? credentialStore = null)
+        : this(options, credentialStore, null) { }
+
+    internal WorkshopVaultClient(WorkshopOptions? options, ICredentialStore? credentialStore, ISessionTransport? transport)
     {
         _options = options ?? new WorkshopOptions();
         _authService = new SteamAuthService(_options, credentialStore);
@@ -126,15 +302,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             }));
 
         _steamClient = new SteamClient(_steamConfig);
-        _callbacks = new CallbackManager(_steamClient);
-
-        _callbacks.Subscribe<SteamClient.ConnectedCallback>(_ => HandleConnected());
-
-        _callbacks.Subscribe<SteamClient.DisconnectedCallback>(callback => HandleDisconnected(callback.UserInitiated));
-
-        _callbacks.Subscribe<SteamUser.LoggedOffCallback>(callback => HandleLoggedOff(callback.Result));
-
-        _callbacks.Subscribe<SteamUser.LoggedOnCallback>(callback => HandleLoggedOn(callback.Result, callback.CellID));
+        _transport = transport ?? new SteamTransport(_steamClient, _directoryCache);
     }
 
     public static WorkshopVaultClient CreateDefault(WorkshopOptions? options = null) => new(options);
@@ -143,30 +311,31 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
     public HistoryCache HistoryCache => _historyCache;
     public SteamAuthService AuthService => _authService;
 
+    /// <summary>
+    /// In-memory status of the committed session. Saved login fields describe the credentials
+    /// used or successfully saved by this session, without querying the credential store.
+    /// </summary>
+    public SteamAuthStatus SessionStatus
+    {
+        get
+        {
+            lock (_sessionSync)
+            {
+                var saved = _activeSavedCredentials is { } active && active.Generation == _sessionGeneration
+                    ? active.Credentials : null;
+                return new SteamAuthStatus(_isLoggedIn, _isAnonymous, _accountName, _steamId, _cellId,
+                    HasSavedLogin: saved != null, SavedAccountName: saved?.AccountName);
+            }
+        }
+    }
+
     public SteamAuthStatus AuthStatus
     {
         get
         {
-            bool loggedIn, anon;
-            string? account;
-            ulong steamId;
-            uint cellId;
-            lock (_sessionSync)
-            {
-                loggedIn = _isLoggedIn;
-                anon = _isAnonymous;
-                account = _accountName;
-                steamId = _steamId;
-                cellId = _cellId;
-            }
-            return new SteamAuthStatus(
-                IsLoggedIn: loggedIn,
-                IsAnonymous: anon,
-                AccountName: account,
-                SteamId: steamId,
-                CellId: cellId,
-                HasSavedLogin: _authService.HasSavedLogin(),
-                SavedAccountName: _authService.GetSavedAccountName());
+            var session = SessionStatus;
+            var saved = _authService.CredentialStore.Load();
+            return session with { HasSavedLogin = saved != null, SavedAccountName = saved?.AccountName };
         }
     }
 
@@ -174,23 +343,60 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
     public string? GetSavedAccountName() => _authService.GetSavedAccountName();
     public bool ForgetSavedLogin() => _authService.ForgetLogin();
 
+    private static Task<SteamAuthService.PreparedLogOn?> PrepareAnonymous(CancellationToken _) =>
+        Task.FromResult<SteamAuthService.PreparedLogOn?>(null);
+
     public Task ConnectAnonymousAsync(CancellationToken ct = default) =>
-        ConnectAndLoginAsync(SteamLoginMode.Anonymous, null, null, null, remember: false, ct);
+        ConnectAndLoginAsync(PrepareAnonymous, ct);
 
     public Task LoginWithSavedAsync(CancellationToken ct = default) =>
-        ConnectAndLoginAsync(SteamLoginMode.SavedToken, null, null, null, remember: true, ct);
+        LoginWithSavedAsync(expectedAccount: null, ct);
 
-    public Task LoginWithQrAsync(ILoginPrompt prompt, bool remember = false, CancellationToken ct = default) =>
-        ConnectAndLoginAsync(SteamLoginMode.QrCode, null, null, prompt, remember, ct);
+    public Task LoginWithSavedAsync(string? expectedAccount, CancellationToken ct = default) =>
+        ConnectAndLoginAsync(_ => Task.FromResult<SteamAuthService.PreparedLogOn?>(
+            _authService.PrepareSavedLogin(expectedAccount)), ct, expectedAccount);
+
+    public async Task LoginWithQrAsync(ILoginPrompt prompt, bool remember = false, CancellationToken ct = default)
+    {
+        ThrowIfDisposed();
+        ct.ThrowIfCancellationRequested();
+        var login = _authService.BeginInteractiveLogin(remember);
+        await ConnectAndLoginAsync(async token =>
+            await _authService.PrepareQrLoginAsync(_steamClient, prompt, login, token).ConfigureAwait(false), ct).ConfigureAwait(false);
+    }
 
     public Task LoginWithCredentialsAsync(string username, string password, ILoginPrompt prompt, bool remember = false, CancellationToken ct = default) =>
-        ConnectAndLoginAsync(SteamLoginMode.Credentials, username, password, prompt, remember, ct);
+        LoginWithPasswordPromptAsync(username, () => password, prompt, remember, ct);
+
+    /// <summary>Validate storage before requesting the password, outside the connection lock.</summary>
+    public async Task LoginWithPasswordPromptAsync(string username, Func<string> readPassword, ILoginPrompt prompt,
+        bool remember = false, CancellationToken ct = default)
+    {
+        ThrowIfDisposed();
+        ct.ThrowIfCancellationRequested();
+        var login = _authService.BeginInteractiveLogin(remember);
+        ct.ThrowIfCancellationRequested();
+        var password = readPassword();
+        await ConnectAndLoginAsync(async token =>
+            await _authService.PrepareCredentialLoginAsync(_steamClient, username, password, prompt, login, token)
+                .ConfigureAwait(false), ct).ConfigureAwait(false);
+    }
 
     public async Task LogoutAsync(CancellationToken ct = default)
     {
-        await _connectLock.WaitAsync(ct).ConfigureAwait(false);
+        ThrowIfDisposed();
+        using var linked = CreateLinkedDisposeToken(ct);
         try
         {
+            await _connectLock.WaitAsync(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && Volatile.Read(ref _disposing) != 0)
+        {
+            throw new ObjectDisposedException(typeof(WorkshopVaultClient).FullName);
+        }
+        try
+        {
+            ThrowIfDisposed();
             LogOffAndDisconnectLocked();
             lock (_sessionSync)
             {
@@ -416,24 +622,23 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                 "Manifest comparison is not supported for legacy non-depot UGC items.",
                 publishedFileId: publishedFileId);
 
-        var service = CreatePublishedFileService();
+        using var lease = AcquireSessionOrThrow();
+        var session = lease.Session;
         var current = new WorkshopRevision(details.HContentFile, details.TimeUpdated, ToUnixSeconds(details.TimeUpdated), "", "");
         Task<(IReadOnlyList<WorkshopRevision>, uint)> Read(uint off, CancellationToken t) =>
-            VersionResolver.ReadPageAsync(service, publishedFileId, off, VersionResolver.MaxPageCount, _options.RequestTimeout, _isAnonymous, t);
+            session.ReadHistoryPageAsync(publishedFileId, off, t);
 
         await VersionResolver.ResolvePinnedAsync(publishedFileId, baseManifestId, current, Read, _options.MaxHistoryEntries, ct: ct);
         if (targetManifestId != baseManifestId)
             await VersionResolver.ResolvePinnedAsync(publishedFileId, targetManifestId, current, Read, _options.MaxHistoryEntries, ct: ct);
 
         var appId = ResolveAppId(details, appIdOverride);
-        var depot = await GetDepotContextAsync(appId, ct);
+        var depot = await GetDepotContextAsync(session, appId, ct);
         var pool = depot.Pool.Fork();
-
-        using var session = AcquireSessionOrThrow();
-        var baseManifest = await LoadManifestAsync(depot, session, baseManifestId, pool, publishedFileId, ct);
+        var baseManifest = await LoadManifestAsync(depot, baseManifestId, pool, publishedFileId, ct);
         var targetManifest = targetManifestId == baseManifestId
             ? baseManifest
-            : await LoadManifestAsync(depot, session, targetManifestId, pool, publishedFileId, ct);
+            : await LoadManifestAsync(depot, targetManifestId, pool, publishedFileId, ct);
 
         var comparison = FileMaterializer.CompareManifests(baseManifest.Files!, targetManifest.Files!, _options);
         var pathLimit = maxPaths ?? _options.DefaultCompareMaxPaths;
@@ -476,7 +681,8 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         // Separate legacy items from depot items while preserving order via dictionary.
         var results = new Dictionary<int, DownloadResult>(reqList.Length);
         var depotJobs = new List<(int Index, DownloadRequest Request, WorkshopItemDetails Details, WorkshopRevision Selected, uint AppId)>();
-        var service = CreatePublishedFileService();
+        using var lease = AcquireSessionOrThrow();
+        var session = lease.Session;
 
         for (var i = 0; i < reqList.Length; i++)
         {
@@ -508,7 +714,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                     req.PublishedFileId,
                     req.ManifestId.Value,
                     current,
-                    (off, t) => VersionResolver.ReadPageAsync(service, req.PublishedFileId, off, VersionResolver.MaxPageCount, _options.RequestTimeout, _isAnonymous, t),
+                    (off, t) => session.ReadHistoryPageAsync(req.PublishedFileId, off, t),
                     _options.MaxHistoryEntries,
                     ct: ct);
             }
@@ -522,7 +728,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
 
         if (depotJobs.Count > 0)
         {
-            await ExecuteDepotJobsAsync(depotJobs, results, progress, ct);
+            await ExecuteDepotJobsAsync(session, depotJobs, results, progress, ct);
         }
 
         return Enumerable.Range(0, reqList.Length).Select(i => results[i]).ToArray();
@@ -543,22 +749,37 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             throw new WorkshopException(WorkshopErrorKind.InvalidArgument, $"Verification folder does not exist: '{folderPath}'.", publishedFileId: publishedFileId);
 
         var details = await GetDetailsAsync(publishedFileId, ct);
+        return await VerifyRevisionAsync(details, manifestId, folderPath, appIdOverride, checkExtraFiles, progress, ct);
+    }
+
+    internal async Task<VerifyResult> VerifyRevisionAsync(
+        WorkshopItemDetails details, ulong manifestId, string folderPath,
+        uint? appIdOverride = null, bool checkExtraFiles = true,
+        IProgress<DownloadProgress>? progress = null, CancellationToken ct = default)
+    {
+        var publishedFileId = details.PublishedFileId;
         EnsureItemAccessible(details);
+        if (!details.HasDepotManifest || details.IsLegacyUgc)
+            throw new WorkshopException(
+                WorkshopErrorKind.LegacyNoUrl,
+                "Manifest verification is not supported for legacy non-depot UGC items.",
+                publishedFileId: publishedFileId);
+
         var current = new WorkshopRevision(details.HContentFile, details.TimeUpdated, ToUnixSeconds(details.TimeUpdated), "", "");
-        var service = CreatePublishedFileService();
+        using var lease = AcquireSessionOrThrow();
+        var session = lease.Session;
 
         await VersionResolver.ResolvePinnedAsync(
             publishedFileId,
             manifestId,
             current,
-            (off, t) => VersionResolver.ReadPageAsync(service, publishedFileId, off, VersionResolver.MaxPageCount, _options.RequestTimeout, _isAnonymous, t),
+            (off, t) => session.ReadHistoryPageAsync(publishedFileId, off, t),
             _options.MaxHistoryEntries,
             ct: ct);
 
         var appId = ResolveAppId(details, appIdOverride);
-        var depot = await GetDepotContextAsync(appId, ct);
-        using var session = AcquireSessionOrThrow();
-        var manifest = await LoadManifestAsync(depot, session, manifestId, depot.Pool.Fork(), publishedFileId, ct);
+        var depot = await GetDepotContextAsync(session, appId, ct);
+        var manifest = await LoadManifestAsync(depot, manifestId, depot.Pool.Fork(), publishedFileId, ct);
         var wanted = manifest.Files!;
         var fileCount = wanted.Count(f => !f.Flags.HasFlag(EDepotFileFlag.Directory));
 
@@ -606,6 +827,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
     }
 
     private async Task ExecuteDepotJobsAsync(
+        SessionHandle session,
         List<(int Index, DownloadRequest Request, WorkshopItemDetails Details, WorkshopRevision Selected, uint AppId)> jobs,
         Dictionary<int, DownloadResult> results,
         IProgress<DownloadProgress>? progress,
@@ -616,8 +838,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         {
             var appId = group.Key;
             var groupJobs = group.ToArray();
-            var depot = await GetDepotContextAsync(appId, ct);
-            using var session = AcquireSessionOrThrow();
+            var depot = await GetDepotContextAsync(session, appId, ct);
             var templatePool = depot.Pool.Fork();
             var prefetchPool = templatePool.Fork();
 
@@ -627,7 +848,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                 {
                     _cdnTiming.Speculative.Value = true;
                     var nextJob = groupJobs[nextIndex];
-                    return await LoadManifestAsync(depot, session, nextJob.Selected.ManifestId, prefetchPool, nextJob.Request.PublishedFileId, ct);
+                    return await LoadManifestAsync(depot, nextJob.Selected.ManifestId, prefetchPool, nextJob.Request.PublishedFileId, ct);
                 });
 
             using var budget = new TransferWindow(_options.EffectiveParallelism);
@@ -658,7 +879,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                         var prepared = pos > 0 ? await lookahead.TakeAsync((ulong)pos) : null;
                         prefetched = prepared != null;
                         ct.ThrowIfCancellationRequested();
-                        manifest = prepared ?? await LoadManifestAsync(depot, session, job.Selected.ManifestId, lane, job.Request.PublishedFileId, ct);
+                        manifest = prepared ?? await LoadManifestAsync(depot, job.Selected.ManifestId, lane, job.Request.PublishedFileId, ct);
 
                         if (pos + 1 < groupJobs.Length)
                             lookahead.Start((ulong)(pos + 1));
@@ -1002,24 +1223,24 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         }
     }
 
-    private async Task<DepotContext> GetDepotContextAsync(uint appId, CancellationToken ct)
+    private async Task<DepotContext> GetDepotContextAsync(SessionHandle session, uint appId, CancellationToken ct)
     {
         var depotId = await GetOrFetchCachedAsync(
-            _workshopDepotIds,
+            session.WorkshopDepotIds,
             appId,
-            () => ResolveWorkshopDepotIdAsync(appId, CancellationToken.None),
+            () => ResolveWorkshopDepotIdAsync(session, appId, CancellationToken.None),
             ct).ConfigureAwait(false);
 
         return await GetOrFetchCachedAsync(
-            _depotCache,
+            session.Depots,
             (appId, depotId),
-            () => BuildDepotContextAsync(appId, depotId, CancellationToken.None),
+            () => BuildDepotContextAsync(session, appId, depotId, CancellationToken.None),
             ct).ConfigureAwait(false);
     }
 
-    private async Task<uint> ResolveWorkshopDepotIdAsync(uint appId, CancellationToken ct)
+    private async Task<uint> ResolveWorkshopDepotIdAsync(SessionHandle session, uint appId, CancellationToken ct)
     {
-        var apps = _steamClient.GetHandler<SteamApps>()!;
+        var apps = session.GetHandler<SteamApps>();
         var product = await apps.PICSGetProductInfo(new SteamApps.PICSRequest(appId), null)
             .ToTask().WaitAsync(_options.RequestTimeout, ct).ConfigureAwait(false);
         var info = product.Results?.SelectMany(r => r.Apps.Values).FirstOrDefault(a => a.ID == appId);
@@ -1027,11 +1248,10 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         return depotId == 0 ? appId : depotId;
     }
 
-    private async Task<DepotContext> BuildDepotContextAsync(uint appId, uint depotId, CancellationToken ct)
+    private async Task<DepotContext> BuildDepotContextAsync(SessionHandle session, uint appId, uint depotId, CancellationToken ct)
     {
-        var apps = _steamClient.GetHandler<SteamApps>()!;
-        var content = _steamClient.GetHandler<SteamContent>()!;
-        var serversTask = content.GetServersForSteamPipe(_cellId, 20);
+        var serversTask = session.GetHandler<SteamContent>().GetServersForSteamPipe(session.CellId, 20);
+        var apps = session.GetHandler<SteamApps>();
         var keyResponse = await apps.GetDepotDecryptionKey(depotId, appId).ToTask().WaitAsync(_options.RequestTimeout, ct).ConfigureAwait(false);
 
         if (keyResponse.Result != EResult.OK || keyResponse.DepotKey.Length != 32)
@@ -1039,14 +1259,14 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             if (keyResponse.Result is EResult.AccessDenied or EResult.InsufficientPrivilege)
             {
                 throw new WorkshopException(
-                    _isAnonymous ? WorkshopErrorKind.RequiresLogin : WorkshopErrorKind.GameNotOwned,
-                    _isAnonymous
+                    session.IsAnonymous ? WorkshopErrorKind.RequiresLogin : WorkshopErrorKind.GameNotOwned,
+                    session.IsAnonymous
                         ? $"App {appId} (depot {depotId}) requires a Steam account login that owns the game."
                         : $"Signed-in account does not appear to own app {appId} (depot {depotId} key denied: EResult.{keyResponse.Result}).",
                     steamResultCode: (int)keyResponse.Result,
                     appId: appId);
             }
-            throw WorkshopException.FromSteamResult(keyResponse.Result, $"Depot key lookup (app {appId}, depot {depotId})", appId: appId, isAnonymous: _isAnonymous);
+            throw WorkshopException.FromSteamResult(keyResponse.Result, $"Depot key lookup (app {appId}, depot {depotId})", appId: appId, isAnonymous: session.IsAnonymous);
         }
 
         var servers = await serversTask.WaitAsync(_options.RequestTimeout, ct).ConfigureAwait(false);
@@ -1062,27 +1282,21 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             .Take(6)
             .ToArray());
 
-        return new DepotContext(
-            appId,
-            depotId,
-            keyResponse.DepotKey,
-            pool,
-            new ServerAccess(host => content.GetCDNAuthToken(appId, depotId, host)));
+        return new DepotContext(session, appId, depotId, keyResponse.DepotKey, pool);
     }
 
-    private async Task<DepotManifest> LoadManifestAsync(
+    internal async Task<DepotManifest> LoadManifestAsync(
         DepotContext depot,
-        SessionLease session,
         ulong manifestGid,
         CdnPool pool,
         ulong publishedFileId,
         CancellationToken ct)
     {
+        var session = depot.Session;
         if (session.Cache?.FindManifest(depot.DepotId, manifestGid) is { } hit)
             return hit;
 
-        var content = _steamClient.GetHandler<SteamContent>()!;
-        var requestCode = await content.GetManifestRequestCode(depot.DepotId, depot.AppId, manifestGid)
+        var requestCode = await session.GetHandler<SteamContent>().GetManifestRequestCode(depot.DepotId, depot.AppId, manifestGid)
             .WaitAsync(_options.RequestTimeout, ct).ConfigureAwait(false);
 
         if (requestCode == 0)
@@ -1110,11 +1324,11 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         return manifest;
     }
 
-    private SessionLease AcquireSessionOrThrow()
+    internal SessionLease AcquireSessionOrThrow()
     {
         lock (_sessionSync)
         {
-            if (_activeSession != null && _activeSession.TryAcquire())
+            if (_isConnected && _isLoggedIn && _activeSession != null && _activeSession.TryAcquire())
                 return new SessionLease(_activeSession);
         }
         throw new WorkshopException(
@@ -1124,12 +1338,18 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                 : "Your Steam session ended before the transfer could begin. Please sign in again.");
     }
 
-    internal void HandleConnected()
+    // Direct state-machine events for the in-memory engine tests. Transport subscriptions
+    // always use the generation captured in SessionCallbacks.
+    internal void HandleConnected() => HandleConnected(Volatile.Read(ref _sessionGeneration));
+    internal void HandleDisconnected(bool userInitiated) => HandleDisconnected(Volatile.Read(ref _sessionGeneration), userInitiated);
+    internal void HandleLoggedOff(EResult result) => HandleLoggedOff(Volatile.Read(ref _sessionGeneration), result);
+    internal void HandleLoggedOn(EResult result, uint cellId) => HandleLoggedOn(Volatile.Read(ref _sessionGeneration), result, cellId);
+
+    private void HandleConnected(long generation)
     {
         lock (_sessionSync)
         {
-            if (_phase != ConnectionPhase.Connecting ||
-                Volatile.Read(ref _pendingConnectGen) != Volatile.Read(ref _sessionGeneration))
+            if (generation != _sessionGeneration || generation != _pendingConnectGen || _phase != ConnectionPhase.Connecting)
                 return;
             _expectingDisconnect = false;
             _isConnected = true;
@@ -1138,13 +1358,16 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         }
     }
 
-    internal void HandleDisconnected(bool userInitiated)
+    private void HandleDisconnected(long generation, bool userInitiated)
     {
-        if (userInitiated)
-            return;
-
         lock (_sessionSync)
         {
+            if (generation != _sessionGeneration) return;
+            if (userInitiated)
+            {
+                _disconnectTcs?.TrySetResult();
+                return;
+            }
             if (_expectingDisconnect || _phase == ConnectionPhase.Disconnected)
                 return;
             _isConnected = false;
@@ -1157,61 +1380,139 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         }
     }
 
-    internal void HandleLoggedOff(EResult result)
+    private static bool IsDefinitiveCredentialRejection(EResult result) =>
+        result is EResult.Expired or EResult.Revoked or EResult.InvalidPassword;
+
+    private void HandleLoggedOff(long generation, EResult result)
     {
-        CredentialRecord? activeCreds = null;
         lock (_sessionSync)
         {
-            // Ignore queued LoggedOff callbacks from retired sessions while disconnected,
-            // connecting, or waiting on interactive QR/Guard approval before LogOn* is sent.
-            if (_expectingDisconnect || _phase is not (ConnectionPhase.LoggedOn or ConnectionPhase.LoggingOn))
+            // Ignore queued LoggedOff callbacks from retired generations or local teardown.
+            if (generation != _sessionGeneration || _expectingDisconnect)
                 return;
+
+            var inActiveAuthPhase = _phase is ConnectionPhase.LoggedOn or ConnectionPhase.LoggingOn;
+            // Ignore callbacks while connecting or waiting on interactive QR/Guard approval
+            // before LogOn* is sent. Same-generation Disconnected sessions remain eligible for
+            // definitive credential rejection so an interrupted save/session cannot keep a revoked token.
+            if (!inActiveAuthPhase && _phase != ConnectionPhase.Disconnected)
+                return;
+
+            var attempt = _logOnAttempt is { } att && att.Generation == generation ? att : null;
+            if (_logOnAttempt != null && attempt == null) return;
+            var activeSaved = _activeSavedCredentials is { } saved && saved.Generation == generation
+                ? saved.Credentials
+                : null;
+            var ack = _acknowledgedLogOn is { } a && a.Generation == generation ? a : null;
+
+            CredentialRecord? credentials = null;
+            Task? afterSave = null;
+            var fromAttempt = false;
+            if (activeSaved != null)
+            {
+                credentials = activeSaved;
+            }
+            else if (attempt?.SavedAuth is { IsSavedToken: true } savedAttempt)
+            {
+                credentials = savedAttempt.Credentials;
+                fromAttempt = true;
+            }
+            else if (ack?.Credentials != null)
+            {
+                if (!ack.HasDeferredSave)
+                {
+                    credentials = ack.Credentials;
+                }
+                else if (ack.DeferredSaveDone != null)
+                {
+                    // DeferredSave has started (or completed): wait for it to finish before
+                    // running ForgetMatching so cleanup never races ahead of persistence.
+                    credentials = ack.Credentials;
+                    afterSave = ack.DeferredSaveDone.Task;
+                }
+                // Otherwise DeferredSave has not started yet and will be skipped because
+                // _phase is already Disconnected or leaving LoggingOn right here under _sessionSync.
+            }
+
+            if (!inActiveAuthPhase)
+            {
+                if (credentials == null || !IsDefinitiveCredentialRejection(result))
+                    return;
+
+                _activeSavedCredentials = null;
+                _acknowledgedLogOn = null;
+                if (fromAttempt)
+                    _logOnAttempt = null;
+                QueueSavedLoginRejectionLocked(credentials, result, afterSave);
+                return;
+            }
+
             _isLoggedIn = false;
             _phase = _isConnected ? ConnectionPhase.ConnectedAwaitingAuth : ConnectionPhase.Disconnected;
-            activeCreds = _activeSavedCredentials;
             _activeSavedCredentials = null;
+            _acknowledgedLogOn = null;
             if (!_isAnonymous)
                 _authenticatedSessionLost = true;
-            _logOnAttempt?.Tcs.TrySetException(WorkshopException.FromSteamResult(result, "Steam session ended"));
-        }
-
-        if (activeCreds != null)
-        {
-            try { _authService.RejectSavedIfDefinitive(activeCreds, result); }
-            catch { }
+            attempt?.Tcs.TrySetException(WorkshopException.FromSteamResult(result, "Steam session ended"));
+            if (credentials != null)
+                QueueSavedLoginRejectionLocked(credentials, result, afterSave);
         }
     }
 
-    internal void HandleLoggedOn(EResult result, uint cellId)
+    private void HandleLoggedOn(long generation, EResult result, uint cellId)
     {
-        LogOnAttempt? attempt;
         lock (_sessionSync)
         {
-            if (_phase != ConnectionPhase.LoggingOn || _logOnAttempt == null)
+            if (generation != _sessionGeneration || _phase != ConnectionPhase.LoggingOn ||
+                _logOnAttempt is not { } attempt || attempt.Generation != generation)
                 return;
-            attempt = _logOnAttempt;
             _logOnAttempt = null;
             if (result == EResult.OK)
             {
+                // Keep the acknowledgement and remembered credentials through the commit window
+                // even if the waiter has already timed out and is about to roll back.
+                _acknowledgedLogOn = new AcknowledgedLogOn(
+                    generation,
+                    attempt.SavedAuth is { Remember: true } remembered ? remembered.Credentials : null,
+                    HasDeferredSave: attempt.SavedAuth?.DeferredSave != null);
                 _cellId = cellId;
                 attempt.Tcs.TrySetResult(cellId);
                 return;
             }
+            attempt.Tcs.TrySetException(WorkshopException.FromSteamResult(result, "Steam sign-in"));
+            if (attempt.SavedAuth is { IsSavedToken: true } saved)
+                QueueSavedLoginRejectionLocked(saved.Credentials, result);
         }
+    }
 
-        if (attempt.SavedAuth is { IsSavedToken: true } saved)
+    private void QueueSavedLoginRejectionLocked(CredentialRecord credentials, EResult result, Task? afterSave = null)
+    {
+        if (!IsDefinitiveCredentialRejection(result))
+            return;
+        // Never block the single callback pump on a keyring helper or in-flight DeferredSave.
+        // ForgetMatching rechecks the exact record under the store lock, even if another login has since completed.
+        var cleanup = Task.Run(async () =>
         {
-            try { _authService.RejectSavedIfDefinitive(saved.Credentials, result); }
-            catch { /* Keep reporting auth error cleanly. */ }
-        }
-
-        attempt.Tcs.TrySetException(WorkshopException.FromSteamResult(result, "Steam sign-in"));
+            if (afterSave != null)
+            {
+                try { await afterSave.ConfigureAwait(false); }
+                catch { /* Still attempt matching cleanup in case save persisted before throwing. */ }
+            }
+            try { _authService.RejectSavedIfDefinitive(credentials, result); }
+            catch { /* Best effort. Preserve the original Steam failure. */ }
+        });
+        _credentialCleanups.Add(cleanup);
+        _ = cleanup.ContinueWith(completed =>
+        {
+            lock (_sessionSync) _credentialCleanups.Remove(completed);
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     internal void EnsureLoggingOnOrThrow(long expectedGeneration)
     {
         lock (_sessionSync)
         {
+            ThrowIfDisposed();
             if (!_isConnected || _phase != ConnectionPhase.LoggingOn || _sessionGeneration != expectedGeneration)
             {
                 throw new WorkshopException(
@@ -1226,14 +1527,17 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         bool isAccount,
         CredentialRecord? credentials,
         ulong steamId,
-        SessionHandle nextSession)
+        SessionHandle nextSession,
+        bool remember = true)
     {
         var committed = false;
         try
         {
             lock (_sessionSync)
             {
-                if (!_isConnected || _phase != ConnectionPhase.LoggingOn || _sessionGeneration != expectedGeneration)
+                ThrowIfDisposed();
+                if (!_isConnected || _phase != ConnectionPhase.LoggingOn || _sessionGeneration != expectedGeneration ||
+                    nextSession.Generation != expectedGeneration || nextSession.Steam != _steamClient)
                 {
                     throw new WorkshopException(
                         WorkshopErrorKind.NetworkError,
@@ -1244,7 +1548,8 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                 _isAnonymous = !isAccount;
                 _authenticatedSessionLost = false;
                 _accountName = isAccount ? credentials!.AccountName : null;
-                _activeSavedCredentials = isAccount ? credentials : null;
+                _activeSavedCredentials = isAccount && remember ? new ActiveSavedCredentials(expectedGeneration, credentials!) : null;
+                _acknowledgedLogOn = null;
                 _steamId = steamId;
                 _activeSession = nextSession;
                 committed = true;
@@ -1257,17 +1562,28 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         }
     }
 
-    private async Task EnsureLoggedInAsync(CancellationToken ct)
+    internal async Task EnsureLoggedInAsync(CancellationToken ct)
     {
         lock (_sessionSync)
         {
+            ThrowIfDisposed();
             if (_isLoggedIn && _isConnected && _activeSession != null)
                 return;
         }
 
-        await _connectLock.WaitAsync(ct).ConfigureAwait(false);
+        using var linked = CreateLinkedDisposeToken(ct);
         try
         {
+            await _connectLock.WaitAsync(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && Volatile.Read(ref _disposing) != 0)
+        {
+            throw new ObjectDisposedException(typeof(WorkshopVaultClient).FullName);
+        }
+
+        try
+        {
+            ThrowIfDisposed();
             bool isAuthenticated;
             string? expectedAccount;
             lock (_sessionSync)
@@ -1286,7 +1602,8 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                     (string.IsNullOrEmpty(expectedAccount) ||
                      saved.AccountName.Equals(expectedAccount, StringComparison.OrdinalIgnoreCase)))
                 {
-                    await ConnectAndLoginLockedAsync(SteamLoginMode.SavedToken, null, null, null, remember: true, ct).ConfigureAwait(false);
+                    await ConnectAndLoginLockedAsync(_ => Task.FromResult<SteamAuthService.PreparedLogOn?>(
+                        _authService.PrepareSavedLogin(expectedAccount)), ct, expectedAccount: expectedAccount).ConfigureAwait(false);
                     return;
                 }
 
@@ -1295,7 +1612,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                     "Your signed-in Steam session was disconnected. Please sign in again instead of falling back to anonymous access.");
             }
 
-            await ConnectAndLoginLockedAsync(SteamLoginMode.Anonymous, null, null, null, remember: false, ct).ConfigureAwait(false);
+            await ConnectAndLoginLockedAsync(PrepareAnonymous, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -1304,17 +1621,25 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
     }
 
     private async Task ConnectAndLoginAsync(
-        SteamLoginMode mode,
-        string? username,
-        string? password,
-        ILoginPrompt? prompt,
-        bool remember,
-        CancellationToken ct)
+        Func<CancellationToken, Task<SteamAuthService.PreparedLogOn?>> prepare,
+        CancellationToken ct,
+        string? expectedAccount = null)
     {
-        await _connectLock.WaitAsync(ct).ConfigureAwait(false);
+        ThrowIfDisposed();
+        using var linked = CreateLinkedDisposeToken(ct);
         try
         {
-            await ConnectAndLoginLockedAsync(mode, username, password, prompt, remember, ct).ConfigureAwait(false);
+            await _connectLock.WaitAsync(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && Volatile.Read(ref _disposing) != 0)
+        {
+            throw new ObjectDisposedException(typeof(WorkshopVaultClient).FullName);
+        }
+
+        try
+        {
+            ThrowIfDisposed();
+            await ConnectAndLoginLockedAsync(prepare, ct, expectedAccount: expectedAccount).ConfigureAwait(false);
         }
         finally
         {
@@ -1325,7 +1650,10 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
     internal const int MaxCmConnectAttempts = 4;
 
     internal static bool IsRetryableCmDisconnect(Exception ex, CancellationToken ct) =>
-        !ct.IsCancellationRequested && ex is WorkshopException { Kind: WorkshopErrorKind.NetworkError };
+        !ct.IsCancellationRequested && ex is WorkshopException
+        {
+            Kind: WorkshopErrorKind.NetworkError or WorkshopErrorKind.Timeout
+        };
 
     internal static string CmServerKey(ServerRecord server) =>
         $"{server.ProtocolTypes}:{server.GetHost()}:{server.GetPort()}";
@@ -1395,15 +1723,14 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                 IsRetryableCmDisconnect(ex, ct) &&
                 (shouldRetry == null || shouldRetry(ex)))
             {
-                // Transient immediate CM disconnect: retry on another endpoint.
+                // A transient CM disconnect or timeout can be retried on another endpoint.
             }
         }
     }
 
     private async Task<long> ConnectCmWithRetryLockedAsync(CancellationToken ct)
     {
-        var hadPriorConnection = LogOffAndDisconnectLocked();
-        StartCallbackPump();
+        LogOffAndDisconnectLocked();
 
         var triedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var usedCachedDirectory = false;
@@ -1417,16 +1744,17 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             MaxCmConnectAttempts,
             async (attempt, token) =>
             {
+                await DrainDisconnectAsync(token).ConfigureAwait(false);
                 if (!preparedDirectory)
                 {
-                    usedCachedDirectory = await _directoryCache.PrepareAsync(_steamConfig, token).ConfigureAwait(false);
+                    usedCachedDirectory = await _transport.PrepareDirectoryAsync(_steamConfig, token).ConfigureAwait(false);
                     preparedDirectory = true;
                 }
                 else if (attempt == 1 && usedCachedDirectory)
                 {
                     // Refresh a potentially stale steam-cm-v1.bin once across the retry sequence.
                     usedCachedDirectory = false;
-                    await _directoryCache.PrepareAsync(_steamConfig, token).ConfigureAwait(false);
+                    await _transport.PrepareDirectoryAsync(_steamConfig, token).ConfigureAwait(false);
                 }
 
                 var endpoints = _steamConfig.ServerList.GetAllEndPoints();
@@ -1452,60 +1780,46 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                 if (candidate != null)
                     lastProtocol = candidate.ProtocolTypes;
 
-                var generation = Interlocked.Increment(ref _sessionGeneration);
-                Interlocked.Exchange(ref _pendingConnectGen, generation);
+                token.ThrowIfCancellationRequested();
+                if (_sessionGeneration != 0)
+                {
+                    if (_transport is SteamTransport previous)
+                        await previous.DisposeAsync().ConfigureAwait(false);
+                    _steamClient = new SteamClient(_steamConfig);
+                    if (_transport is SteamTransport)
+                        _transport = new SteamTransport(_steamClient, _directoryCache);
+                }
 
+                token.ThrowIfCancellationRequested();
+                long generation;
                 TaskCompletionSource connectedTcs;
                 lock (_sessionSync)
                 {
+                    _pendingConnectGen = generation = ++_sessionGeneration;
                     _connectedTcs = connectedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     _phase = ConnectionPhase.Connecting;
-                    // Suppress stale non-user-initiated disconnects while a prior connection is still draining.
-                    // Immediate disconnect retry covers initial connects (hadPriorConnection == false) and
-                    // subsequent attempts after HandleDisconnected(false) clears _expectingDisconnect.
-                    _expectingDisconnect = hadPriorConnection;
+                    _expectingDisconnect = false;
                 }
 
                 try
                 {
-                    _steamClient.Connect(candidate);
-                    await connectedTcs.Task.WaitAsync(_options.RequestTimeout, token).ConfigureAwait(false);
+                    _transport.Connect(candidate, new SessionCallbacks(this, generation));
+                    await WaitForSteamAsync(connectedTcs.Task, "connecting to Steam", token).ConfigureAwait(false);
                     winningGeneration = generation;
                 }
                 catch (Exception ex)
                 {
-                    bool wasConnected;
-                    lock (_sessionSync)
-                    {
-                        wasConnected = _isConnected;
-                        _isConnected = false;
-                        _phase = ConnectionPhase.Disconnected;
-                        _connectedTcs = null;
-                        _expectingDisconnect = false;
-                    }
-
+                    // Retire a pending (blackholed) transport too, and drain it before the next attempt.
+                    LogOffAndDisconnectLocked();
                     if (IsRetryableCmDisconnect(ex, token))
                     {
                         lastError = ex;
-                        _directoryCache.Invalidate();
-                        if (wasConnected || !connectedTcs.Task.IsFaulted)
-                        {
-                            try { _steamClient.Disconnect(); } catch { }
-                        }
-                        hadPriorConnection = wasConnected;
-                        if (endpoints.Length > 0 &&
+                        exhaustedCandidates = endpoints.Length > 0 &&
                             endpoints.All(e => (e.ProtocolTypes & _steamConfig.ProtocolTypes) == 0 || triedKeys.Contains(CmServerKey(e))) &&
-                            !(attempt == 0 && usedCachedDirectory))
-                        {
-                            exhaustedCandidates = true;
-                        }
-                        throw;
+                            !(attempt == 0 && usedCachedDirectory);
+                        if (usedCachedDirectory || exhaustedCandidates || attempt + 1 == MaxCmConnectAttempts)
+                            _directoryCache.Invalidate();
                     }
-
-                    if (ex is TimeoutException && !token.IsCancellationRequested)
-                        _directoryCache.Invalidate();
-
-                    try { _steamClient.Disconnect(); } catch { }
                     throw;
                 }
             },
@@ -1516,129 +1830,254 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         return winningGeneration;
     }
 
+    internal Task ConnectAndLoginLockedAsync(
+        Func<Task<SteamAuthService.PreparedLogOn?>> prepare,
+        CancellationToken ct,
+        Action? beforeRollback = null,
+        string? expectedAccount = null) =>
+        ConnectAndLoginLockedAsync(_ => prepare(), ct, beforeRollback, expectedAccount);
+
     private async Task ConnectAndLoginLockedAsync(
-        SteamLoginMode mode,
-        string? username,
-        string? password,
-        ILoginPrompt? prompt,
-        bool remember,
-        CancellationToken ct)
+        Func<CancellationToken, Task<SteamAuthService.PreparedLogOn?>> prepare,
+        CancellationToken ct,
+        Action? beforeRollback = null,
+        string? expectedAccount = null)
     {
-        var generation = await ConnectCmWithRetryLockedAsync(ct).ConfigureAwait(false);
+        ThrowIfDisposed();
+        using var linked = CreateLinkedDisposeToken(ct);
+        var token = linked.Token;
 
-        SteamAuthService.PreparedLogOn? prepared = null;
-        bool isAccount = mode != SteamLoginMode.Anonymous;
-
-        switch (mode)
+        long generation;
+        try
         {
-            case SteamLoginMode.Anonymous:
-                break;
-            case SteamLoginMode.SavedToken:
-                prepared = _authService.PrepareSavedLogin();
-                break;
-            case SteamLoginMode.QrCode:
-                prepared = await _authService.PrepareQrLoginAsync(_steamClient, prompt!, remember, ct).ConfigureAwait(false);
-                break;
-            case SteamLoginMode.Credentials:
-                prepared = await _authService.PrepareCredentialLoginAsync(_steamClient, username!, password!, prompt!, remember, ct).ConfigureAwait(false);
-                break;
+            generation = await ConnectCmWithRetryLockedAsync(token).ConfigureAwait(false);
         }
-
-        var attempt = new LogOnAttempt(
-            generation,
-            new TaskCompletionSource<uint>(TaskCreationOptions.RunContinuationsAsynchronously),
-            mode == SteamLoginMode.SavedToken ? prepared : null);
-
-        lock (_sessionSync)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && Volatile.Read(ref _disposing) != 0)
         {
-            if (!_isConnected || _phase != ConnectionPhase.ConnectedAwaitingAuth)
-                throw new WorkshopException(WorkshopErrorKind.NetworkError, "Disconnected from Steam before sign-in could start.");
-            _logOnAttempt = attempt;
-            _phase = ConnectionPhase.LoggingOn;
+            throw new ObjectDisposedException(typeof(WorkshopVaultClient).FullName);
         }
 
         try
         {
-            if (mode == SteamLoginMode.Anonymous)
-                _steamClient.GetHandler<SteamUser>()!.LogOnAnonymous();
-            else
-                SteamAuthService.LogOnWithToken(_steamClient, prepared!);
+            var prepared = await prepare(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            ThrowIfDisposed();
 
-            await attempt.Tcs.Task.WaitAsync(_options.RequestTimeout, ct).ConfigureAwait(false);
-        }
-        finally
-        {
+            if (!string.IsNullOrEmpty(expectedAccount))
+            {
+                if (prepared == null)
+                {
+                    throw new WorkshopException(
+                        WorkshopErrorKind.RequiresLogin,
+                        $"Expected Steam account '{expectedAccount}' instead of anonymous sign-in. Please sign in again.");
+                }
+                SteamAuthService.ValidateExpectedAccount(prepared.Credentials, expectedAccount);
+            }
+
+            var attempt = new LogOnAttempt(
+                generation,
+                new TaskCompletionSource<uint>(TaskCreationOptions.RunContinuationsAsynchronously),
+                prepared is { Remember: true } ? prepared : null);
+
             lock (_sessionSync)
             {
-                if (ReferenceEquals(_logOnAttempt, attempt))
-                    _logOnAttempt = null;
+                ThrowIfDisposed();
+                if (!_isConnected || _phase != ConnectionPhase.ConnectedAwaitingAuth || _sessionGeneration != generation)
+                    throw new WorkshopException(WorkshopErrorKind.NetworkError, "Disconnected from Steam before sign-in could start.");
+                _logOnAttempt = attempt;
+                _phase = ConnectionPhase.LoggingOn;
             }
+
+            _transport.LogOn(prepared);
+            await WaitForSteamAsync(attempt.Tcs.Task, "signing in to Steam", token).ConfigureAwait(false);
+            EnsureLoggingOnOrThrow(generation);
+            token.ThrowIfCancellationRequested();
+            ThrowIfDisposed();
+
+            if (prepared?.DeferredSave != null)
+            {
+                TaskCompletionSource saveDone;
+                lock (_sessionSync)
+                {
+                    ThrowIfDisposed();
+                    if (!_isConnected || _phase != ConnectionPhase.LoggingOn || _sessionGeneration != generation)
+                    {
+                        throw new WorkshopException(
+                            WorkshopErrorKind.NetworkError,
+                            "Steam session disconnected or ended before sign-in could finish.");
+                    }
+                    token.ThrowIfCancellationRequested();
+                    saveDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    if (_acknowledgedLogOn is { } ack && ack.Generation == generation)
+                        _acknowledgedLogOn = ack with { DeferredSaveDone = saveDone };
+                }
+
+                try
+                {
+                    prepared.DeferredSave();
+                }
+                finally
+                {
+                    saveDone.TrySetResult();
+                }
+            }
+
+            EnsureLoggingOnOrThrow(generation);
+            token.ThrowIfCancellationRequested();
+            ThrowIfDisposed();
+
+            var isAccount = prepared != null;
+            var nextSession = new SessionHandle(this, generation, isAccount);
+            CommitSessionOrThrow(
+                generation,
+                isAccount,
+                prepared?.Credentials,
+                _steamClient.SteamID?.ConvertToUInt64() ?? 0,
+                nextSession,
+                remember: prepared?.Remember ?? false);
+        }
+        catch (Exception ex) when (
+            !ct.IsCancellationRequested &&
+            Volatile.Read(ref _disposing) != 0 &&
+            ex is OperationCanceledException or WorkshopException { Kind: WorkshopErrorKind.AuthCancelled })
+        {
+            try { beforeRollback?.Invoke(); }
+            finally { LogOffAndDisconnectLocked(); }
+            throw new ObjectDisposedException(typeof(WorkshopVaultClient).FullName);
+        }
+        catch
+        {
+            // Even before commit, a successful LogOn followed by a failed save is a live session.
+            try { beforeRollback?.Invoke(); }
+            finally { LogOffAndDisconnectLocked(); }
+            throw;
+        }
+    }
+
+    private async Task WaitForSteamAsync(Task completion, string operation, CancellationToken ct)
+    {
+        try { await completion.WaitAsync(_options.RequestTimeout, ct).ConfigureAwait(false); }
+        catch (TimeoutException ex)
+        {
+            ObserveFaulted(completion);
+            ct.ThrowIfCancellationRequested();
+            throw new WorkshopException(WorkshopErrorKind.Timeout, $"Timed out {operation}.", ex);
+        }
+        catch (OperationCanceledException)
+        {
+            ObserveFaulted(completion);
+            throw;
+        }
+    }
+
+    private static void ObserveFaulted(Task task)
+    {
+        if (task.IsCompleted)
+        {
+            if (task.IsFaulted) _ = task.Exception;
+            return;
         }
 
-        EnsureLoggingOnOrThrow(generation);
-        prepared?.DeferredSave?.Invoke();
-        EnsureLoggingOnOrThrow(generation);
-
-        var nextSession = new SessionHandle(new Client(_steamClient), PublicCache.ForSession(isAuthenticated: isAccount, _options));
-        CommitSessionOrThrow(
-            generation,
-            isAccount,
-            isAccount ? prepared!.Credentials : null,
-            _steamClient.SteamID?.ConvertToUInt64() ?? 0,
-            nextSession);
+        _ = task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
-    private void StartCallbackPump()
+    private static void RetireTcs(TaskCompletionSource? tcs)
     {
-        if (_callbackPump != null) return;
-        var token = _lifetimeCts.Token;
-        _callbackPump = Task.Run(async () =>
-        {
-            while (!token.IsCancellationRequested)
-            {
-                try { await _callbacks.RunWaitCallbackAsync(token).ConfigureAwait(false); }
-                catch (OperationCanceledException) { break; }
-            }
-        }, token);
+        if (tcs == null) return;
+        tcs.TrySetCanceled();
+        if (tcs.Task.IsFaulted)
+            _ = tcs.Task.Exception;
     }
 
-    private bool LogOffAndDisconnectLocked()
+    private static void RetireTcs<T>(TaskCompletionSource<T>? tcs)
+    {
+        if (tcs == null) return;
+        tcs.TrySetCanceled();
+        if (tcs.Task.IsFaulted)
+            _ = tcs.Task.Exception;
+    }
+
+    private void ThrowIfDisposed()
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposing) != 0, this);
+    }
+
+    private CancellationTokenSource CreateLinkedDisposeToken(CancellationToken ct)
+    {
+        ThrowIfDisposed();
+        try
+        {
+            return CancellationTokenSource.CreateLinkedTokenSource(ct, _disposeCts.Token);
+        }
+        catch (ObjectDisposedException)
+        {
+            throw new ObjectDisposedException(typeof(WorkshopVaultClient).FullName);
+        }
+    }
+
+    private async Task DrainDisconnectAsync(CancellationToken ct)
+    {
+        TaskCompletionSource? pending;
+        lock (_sessionSync) pending = _disconnectTcs;
+        if (pending == null) return;
+
+        // SteamKit may have already lost the transport and never issue a local disconnect callback.
+        try { await pending.Task.WaitAsync(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false); }
+        catch (TimeoutException) { ct.ThrowIfCancellationRequested(); }
+        lock (_sessionSync)
+        {
+            if (ReferenceEquals(_disconnectTcs, pending))
+                _disconnectTcs = null;
+        }
+    }
+
+    private void LogOffAndDisconnectLocked()
     {
         bool shouldLogOff;
         bool shouldDisconnect;
         SessionHandle? retiredSession;
+        TaskCompletionSource? retiredConnectedTcs;
+        LogOnAttempt? retiredAttempt;
         lock (_sessionSync)
         {
-            _expectingDisconnect = true;
-            shouldLogOff = !_isAnonymous && _isLoggedIn;
-            shouldDisconnect = _isConnected;
+            shouldLogOff = (!_isAnonymous && _isLoggedIn) || _acknowledgedLogOn?.Generation == _sessionGeneration;
+            shouldDisconnect = _isConnected || _phase == ConnectionPhase.Connecting;
+            if (shouldDisconnect)
+                _disconnectTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _expectingDisconnect = _disconnectTcs != null;
             _isLoggedIn = false;
             _isConnected = false;
             _phase = ConnectionPhase.Disconnected;
+            retiredConnectedTcs = _connectedTcs;
             _connectedTcs = null;
+            retiredAttempt = _logOnAttempt;
             _logOnAttempt = null;
+            _acknowledgedLogOn = null;
             _activeSavedCredentials = null;
             retiredSession = _activeSession;
             _activeSession = null;
         }
 
-        _depotCache.Clear();
-        _workshopDepotIds.Clear();
+        RetireTcs(retiredConnectedTcs);
+        RetireTcs(retiredAttempt?.Tcs);
 
         if (shouldLogOff)
         {
-            try { _steamClient.GetHandler<SteamUser>()?.LogOff(); }
+            try { _transport.LogOff(); }
             catch { }
         }
         if (shouldDisconnect)
         {
-            try { _steamClient.Disconnect(); }
+            try { _transport.Disconnect(); }
             catch { }
         }
 
         // Release only the session owner's reference; in-flight downloads finish before CdnClient.Dispose runs.
         retiredSession?.Release();
-        return shouldDisconnect;
     }
 
     private PublishedFile CreatePublishedFileService() =>
@@ -1713,20 +2152,75 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             throw new WorkshopException(WorkshopErrorKind.InvalidArgument, $"Invalid {paramName}: must be a positive 64-bit Steam ID.");
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-        _disposed = true;
-        try { await LogoutAsync(CancellationToken.None).ConfigureAwait(false); }
-        catch { }
-        _lifetimeCts.Cancel();
-        if (_callbackPump != null)
+        TaskCompletionSource? started = null;
+        Task task;
+        lock (_sessionSync)
         {
-            try { await _callbackPump.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
-            catch { }
+            if (_disposeTask != null)
+            {
+                task = _disposeTask;
+            }
+            else
+            {
+                Volatile.Write(ref _disposing, 1);
+                started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _disposeTask = task = started.Task;
+            }
         }
-        _lifetimeCts.Dispose();
+        if (started != null)
+            _ = RunDisposeCoreAsync(started);
+        return new ValueTask(task);
+    }
+
+    private async Task RunDisposeCoreAsync(TaskCompletionSource completion)
+    {
+        try
+        {
+            await DisposeCoreAsync().ConfigureAwait(false);
+            completion.TrySetResult();
+        }
+        catch (Exception ex)
+        {
+            completion.TrySetException(ex);
+        }
+    }
+
+    private async Task DisposeCoreAsync()
+    {
+        // Cancel outside _sessionSync and swallow arbitrary callback exceptions so
+        // final transport retirement and cleanup always complete.
+        try { _disposeCts.Cancel(); }
+        catch { }
+
+        await _connectLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            LogOffAndDisconnectLocked();
+            lock (_sessionSync)
+            {
+                _isConnected = false;
+                _isLoggedIn = false;
+                _isAnonymous = true;
+                _authenticatedSessionLost = false;
+                _accountName = null;
+                _activeSavedCredentials = null;
+                _steamId = 0;
+            }
+            if (_transport is SteamTransport transport)
+                await transport.DisposeAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _connectLock.Release();
+        }
+
+        Task cleanup;
+        lock (_sessionSync) cleanup = Task.WhenAll(_credentialCleanups);
+        try { await cleanup.WaitAsync(TimeSpan.FromSeconds(1.5)).ConfigureAwait(false); }
+        catch (TimeoutException) { /* A blocked keyring must not prevent application shutdown. */ }
         _legacyHttp.Dispose();
-        _connectLock.Dispose();
+        _disposeCts.Dispose();
     }
 }

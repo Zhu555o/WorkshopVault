@@ -60,7 +60,15 @@ jobs:
           if (Test-Path -LiteralPath 'TestResults') {
             Remove-Item -LiteralPath 'TestResults' -Recurse -Force
           }
-          dotnet test WorkshopVault.sln -c Release --no-build --verbosity normal --logger trx --results-directory TestResults
+          # Collect all three results before failing the step, even if a suite fails.
+          $PSNativeCommandUseErrorActionPreference = $false
+          dotnet test tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release --no-build --verbosity normal --logger "trx;LogFileName=WorkshopVault.Tests.trx" --results-directory TestResults
+          $coreExit = $LASTEXITCODE
+          dotnet test tests/WorkshopVault.App.Tests/WorkshopVault.App.Tests.csproj -c Release --no-build --verbosity normal --logger "trx;LogFileName=WorkshopVault.App.Tests.trx" --results-directory TestResults
+          $appExit = $LASTEXITCODE
+          dotnet test tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release --no-build --verbosity normal --logger "trx;LogFileName=WorkshopVault.Cli.Tests.trx" --results-directory TestResults
+          $cliExit = $LASTEXITCODE
+          exit ($coreExit -bor $appExit -bor $cliExit)
 
       - name: Upload test results (TRX)
         if: always()
@@ -247,8 +255,11 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf TestResults
-          dotnet test tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release --no-build --verbosity normal --logger "trx;LogFileName=WorkshopVault.Tests.trx" --results-directory TestResults
-          dotnet test tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release --no-build --verbosity normal --logger "trx;LogFileName=WorkshopVault.Cli.Tests.trx" --results-directory TestResults
+          core_exit=0
+          cli_exit=0
+          dotnet test tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release --no-build --verbosity normal --logger "trx;LogFileName=WorkshopVault.Tests.trx" --results-directory TestResults || core_exit=$?
+          dotnet test tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release --no-build --verbosity normal --logger "trx;LogFileName=WorkshopVault.Cli.Tests.trx" --results-directory TestResults || cli_exit=$?
+          exit $((core_exit | cli_exit))
 
       - name: Upload test results (TRX)
         if: always()

@@ -17,6 +17,23 @@ public sealed class SteamAuthService(WorkshopOptions options, ICredentialStore? 
     public string? GetSavedAccountName() => _store.GetSavedAccountName();
     public bool ForgetLogin() => _store.Forget();
 
+    // Capture even an absent credential once, before password entry or QR approval.
+    // The store rechecks that same baseline under its write lock after Steam accepts the login.
+    internal InteractiveLogin BeginInteractiveLogin(bool remember)
+    {
+        if (!remember) return new InteractiveLogin(null);
+        var previous = CredentialStoreFactory.ReadRememberSnapshot(_store);
+        return new InteractiveLogin(value => _store.Save(value, previous, checkExpectedPrevious: true));
+    }
+
+    internal sealed class InteractiveLogin(Action<CredentialRecord>? save)
+    {
+        public bool Remember => save != null;
+
+        public PreparedLogOn Prepare(CredentialRecord credentials) =>
+            new(credentials, Remember, save == null ? null : () => save(credentials), IsSavedToken: false);
+    }
+
     public bool RejectSavedIfDefinitive(CredentialRecord approved, EResult result) =>
         result is EResult.Expired or EResult.Revoked or EResult.InvalidPassword &&
         _store.ForgetMatching(approved);
@@ -24,11 +41,10 @@ public sealed class SteamAuthService(WorkshopOptions options, ICredentialStore? 
     internal async Task<PreparedLogOn> PrepareQrLoginAsync(
         SteamClient client,
         ILoginPrompt prompt,
-        bool remember,
+        InteractiveLogin login,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(prompt);
-        var previous = _store.Load();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(options.AuthTimeout);
         var token = deadline.Token;
@@ -39,7 +55,7 @@ public sealed class SteamAuthService(WorkshopOptions options, ICredentialStore? 
             session = await client.Authentication.BeginAuthSessionViaQRAsync(new AuthSessionDetails
             {
                 DeviceFriendlyName = options.DeviceFriendlyName,
-                IsPersistentSession = remember
+                IsPersistentSession = login.Remember
             }).WaitAsync(token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -79,14 +95,7 @@ public sealed class SteamAuthService(WorkshopOptions options, ICredentialStore? 
             catch { }
         }
 
-        var creds = new CredentialRecord(auth.AccountName, auth.RefreshToken);
-        var save = _store is DpapiCredentialStore dpapi
-            ? dpapi.CreateDeferredSave(creds, remember, previous)
-            : remember
-                ? new Action(() => _store.Save(creds, previous, checkExpectedPrevious: true))
-                : null;
-
-        return new PreparedLogOn(creds, remember, save, IsSavedToken: false);
+        return login.Prepare(new CredentialRecord(auth.AccountName, auth.RefreshToken));
     }
 
     internal async Task<PreparedLogOn> PrepareCredentialLoginAsync(
@@ -94,14 +103,13 @@ public sealed class SteamAuthService(WorkshopOptions options, ICredentialStore? 
         string username,
         string password,
         ILoginPrompt prompt,
-        bool remember,
+        InteractiveLogin login,
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))
             throw new WorkshopException(WorkshopErrorKind.InvalidArgument, "Username and password are required.");
         ArgumentNullException.ThrowIfNull(prompt);
 
-        var previous = _store.Load();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(options.AuthTimeout);
         var token = deadline.Token;
@@ -114,7 +122,7 @@ public sealed class SteamAuthService(WorkshopOptions options, ICredentialStore? 
                 Username = username.Trim(),
                 Password = password,
                 DeviceFriendlyName = options.DeviceFriendlyName,
-                IsPersistentSession = remember,
+                IsPersistentSession = login.Remember,
                 Authenticator = new PromptAuthenticatorAdapter(prompt, token)
             }).WaitAsync(token);
         }
@@ -145,17 +153,10 @@ public sealed class SteamAuthService(WorkshopOptions options, ICredentialStore? 
             throw new WorkshopException(WorkshopErrorKind.AuthFailed, $"Steam Guard verification failed ({ex.Result}).", ex, (int)ex.Result);
         }
 
-        var creds = new CredentialRecord(auth.AccountName, auth.RefreshToken);
-        var save = _store is DpapiCredentialStore dpapi
-            ? dpapi.CreateDeferredSave(creds, remember, previous)
-            : remember
-                ? new Action(() => _store.Save(creds, previous, checkExpectedPrevious: true))
-                : null;
-
-        return new PreparedLogOn(creds, remember, save, IsSavedToken: false);
+        return login.Prepare(new CredentialRecord(auth.AccountName, auth.RefreshToken));
     }
 
-    internal PreparedLogOn PrepareSavedLogin()
+    internal PreparedLogOn PrepareSavedLogin(string? expectedAccount = null)
     {
         var saved = _store.Load();
         if (saved == null)
@@ -164,7 +165,25 @@ public sealed class SteamAuthService(WorkshopOptions options, ICredentialStore? 
                 WorkshopErrorKind.RequiresLogin,
                 "No saved Steam login is available on this device. Sign in with QR code or credentials.");
         }
+        return PrepareSavedLogin(saved, expectedAccount);
+    }
+
+    internal static PreparedLogOn PrepareSavedLogin(CredentialRecord saved, string? expectedAccount = null)
+    {
+        ArgumentNullException.ThrowIfNull(saved);
+        ValidateExpectedAccount(saved, expectedAccount);
         return new PreparedLogOn(saved, Remember: true, DeferredSave: null, IsSavedToken: true);
+    }
+
+    internal static void ValidateExpectedAccount(CredentialRecord credentials, string? expectedAccount)
+    {
+        if (!string.IsNullOrEmpty(expectedAccount) &&
+            !credentials.AccountName.Equals(expectedAccount, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new WorkshopException(
+                WorkshopErrorKind.RequiresLogin,
+                $"Saved Steam credentials belong to '{credentials.AccountName}', which does not match the disconnected session account '{expectedAccount}'. Please sign in again.");
+        }
     }
 
     internal static void LogOnWithToken(SteamClient client, PreparedLogOn prepared)

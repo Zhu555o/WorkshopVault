@@ -14,6 +14,7 @@ public sealed class CliRunner
     private readonly IConsoleInteraction _interaction;
     private readonly Func<WorkshopOptions, IWorkshopBackend> _backendFactory;
     private readonly SettingsStore _settingsStore;
+    private readonly bool _headless;
 
     public CliRunner(
         TextWriter stdout,
@@ -21,8 +22,10 @@ public sealed class CliRunner
         TextReader stdin,
         IConsoleInteraction interaction,
         Func<WorkshopOptions, IWorkshopBackend>? backendFactory = null,
-        SettingsStore? settingsStore = null)
+        SettingsStore? settingsStore = null,
+        bool headless = false)
     {
+        _headless = headless;
         _stdout = stdout;
         _stderr = stderr;
         _stdin = stdin;
@@ -36,8 +39,14 @@ public sealed class CliRunner
         var parsed = CliParser.Parse(args);
         if (!parsed.Success || parsed.Options == null)
         {
+            if (_headless && args.TakeWhile(a => a != "--")
+                .FirstOrDefault(a => a?.Trim().ToLowerInvariant() is "--gui" or "-g" or "/gui") is { } guiFlag)
+            {
+                _stderr.WriteLine($"error: {guiFlag} is unavailable in the headless WorkshopVault.Cli. Use WorkshopVault.exe on Windows to launch the desktop GUI.");
+                return CliExitCodes.Usage;
+            }
             _stderr.WriteLine("error: " + parsed.Error);
-            _stderr.WriteLine("Run 'WorkshopVault --help' for usage.");
+            _stderr.WriteLine(_headless ? "Run 'WorkshopVault.Cli --help' for usage." : "Run 'WorkshopVault --help' for usage.");
             return CliExitCodes.Usage;
         }
 
@@ -48,7 +57,7 @@ public sealed class CliRunner
         switch (o.Command)
         {
             case CliCommand.Help:
-                var text = CliHelp.For(o.HelpTopic);
+                var text = CliHelp.For(o.HelpTopic, _headless);
                 if (o.IsMachineOutput) output.Result(new { topic = o.HelpTopic ?? "all", text });
                 else _stdout.WriteLine(text);
                 return CliExitCodes.Success;
@@ -162,14 +171,15 @@ public sealed class CliRunner
 
     private int RunStatus(IWorkshopBackend backend, AppSettings settings, WorkshopOptions options, CliOutput output)
     {
-        var saved = backend.HasSavedLogin();
-        var savedName = backend.GetSavedAccountName();
+        var status = backend.AuthStatus;
+        var saved = status.HasSavedLogin;
+        var savedName = status.SavedAccountName;
         var data = new
         {
             version = LicenseText.Version,
             hasSavedLogin = saved,
             savedAccount = savedName,
-            credentialBackend = WorkshopVault.Core.Auth.CredentialStoreFactory.DefaultBackendName,
+            credentialBackend = backend.CredentialBackendName,
             dataDirectory = options.DataDirectory,
             settingsPath = _settingsStore.FilePath,
             defaultOutputDirectory = settings.OutputDirectory,
@@ -187,7 +197,8 @@ public sealed class CliRunner
         {
             output.Line($"WorkshopVault {data.version}");
             output.Line($"Saved Steam login : {(saved ? savedName ?? "(saved)" : "none (anonymous)")}");
-            output.Line($"Credential store  : {data.credentialBackend}");
+            if (!string.IsNullOrWhiteSpace(data.credentialBackend))
+                output.Line($"Credential store  : {data.credentialBackend}");
             output.Line($"Data directory    : {data.dataDirectory}");
             output.Line($"Settings file     : {data.settingsPath}");
             output.Line($"Default output    : {data.defaultOutputDirectory}");
@@ -212,22 +223,31 @@ public sealed class CliRunner
     private async Task<int> RunLoginAsync(IWorkshopBackend backend, CliOptions o, CliOutput output, CancellationToken ct)
     {
         var prompt = new ConsoleLoginPrompt(output, _interaction);
-        if (o.Username != null)
+
+        if (o.Username is { } username)
         {
-            if (!_interaction.CanPrompt)
-                throw new WorkshopException(WorkshopErrorKind.AuthCancelled, "Password input requires an interactive console or stdin.");
-            output.Err.Write($"Steam password for {o.Username}: ");
-            var password = _interaction.ReadSecret();
-            if (string.IsNullOrEmpty(password))
-                throw new WorkshopException(WorkshopErrorKind.AuthCancelled, "Login cancelled (empty password).");
-            await backend.LoginWithCredentialsAsync(o.Username, password, prompt, o.Remember, ct);
+            string ReadPassword()
+            {
+                if (!_interaction.CanPrompt)
+                    throw new WorkshopException(WorkshopErrorKind.AuthCancelled, "Password input requires an interactive console or stdin.");
+                output.Err.Write($"Steam password for {username}: ");
+                var password = _interaction.ReadSecret();
+                if (string.IsNullOrEmpty(password))
+                    throw new WorkshopException(WorkshopErrorKind.AuthCancelled, "Login cancelled (empty password).");
+                return password;
+            }
+
+            await backend.LoginWithPasswordPromptAsync(username, ReadPassword, prompt, o.Remember, ct);
         }
         else
         {
             await backend.LoginWithQrAsync(prompt, o.Remember, ct);
         }
 
-        var status = backend.AuthStatus;
+        var status = backend.SessionStatus;
+        if (!status.IsLoggedIn || status.IsAnonymous)
+            throw new WorkshopException(WorkshopErrorKind.NetworkError, "Steam session lost during sign-in.");
+
         var payload = new
         {
             loggedIn = status.IsLoggedIn,
@@ -238,7 +258,11 @@ public sealed class CliRunner
         if (output.IsMachineOutput)
             output.Result(payload);
         else
-            output.Line($"Signed in as {status.AccountName ?? "Steam user"} ({status.SteamId}){(payload.remembered ? $" [saved with {WorkshopVault.Core.Auth.CredentialStoreFactory.DefaultBackendName}]" : "")}.");
+        {
+            var name = payload.remembered ? backend.CredentialBackendName : null;
+            var suffix = string.IsNullOrWhiteSpace(name) ? "" : $" [saved with {name}]";
+            output.Line($"Signed in as {status.AccountName ?? "Steam user"} ({status.SteamId}){suffix}.");
+        }
         return CliExitCodes.Success;
     }
 

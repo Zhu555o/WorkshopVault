@@ -499,6 +499,7 @@ public sealed class EngineTests : IDisposable
             fakeStore);
 
         var phaseEnum = typeof(WorkshopVaultClient).GetNestedType("ConnectionPhase", System.Reflection.BindingFlags.NonPublic)!;
+        var activeCredsType = typeof(WorkshopVaultClient).GetNestedType("ActiveSavedCredentials", System.Reflection.BindingFlags.NonPublic)!;
         var phaseField = typeof(WorkshopVaultClient).GetField("_phase", flags)!;
         var isConnectedField = typeof(WorkshopVaultClient).GetField("_isConnected", flags)!;
         var isLoggedInField = typeof(WorkshopVaultClient).GetField("_isLoggedIn", flags)!;
@@ -517,7 +518,7 @@ public sealed class EngineTests : IDisposable
         isLoggedInField.SetValue(client, true);
         isAnonField.SetValue(client, false);
         accountField.SetValue(client, "alice");
-        activeCredsField.SetValue(client, fakeStore.Load());
+        activeCredsField.SetValue(client, Activator.CreateInstance(activeCredsType, 0L, fakeStore.Load()!)!);
         phaseField.SetValue(client, Enum.Parse(phaseEnum, "LoggedOn"));
 
         client.HandleDisconnected(userInitiated: true);
@@ -636,7 +637,7 @@ public sealed class EngineTests : IDisposable
 
         // 2. Disconnect arriving between HandleLoggedOn(OK) and commit prevents resurrection and releases session.
         client.HandleDisconnected(userInitiated: false);
-        var sessionAfterDisconnect = new WorkshopVaultClient.SessionHandle(new Client(new SteamClient()), cache: null);
+        var sessionAfterDisconnect = new WorkshopVaultClient.SessionHandle(client, 5, isAccount: true);
         var ex1 = Assert.Throws<WorkshopException>(() => client.CommitSessionOrThrow(5L, true, saved, 999, sessionAfterDisconnect));
         Assert.Equal(WorkshopErrorKind.NetworkError, ex1.Kind);
         Assert.False((bool)isLoggedInField.GetValue(client)!);
@@ -649,7 +650,7 @@ public sealed class EngineTests : IDisposable
         phaseField.SetValue(client, Enum.Parse(phaseEnum, "LoggingOn"));
         client.HandleLoggedOff(EResult.LoggedInElsewhere);
 
-        var sessionAfterLogOff = new WorkshopVaultClient.SessionHandle(new Client(new SteamClient()), cache: null);
+        var sessionAfterLogOff = new WorkshopVaultClient.SessionHandle(client, 5, isAccount: true);
         Assert.Throws<WorkshopException>(() => client.EnsureLoggingOnOrThrow(5L));
         var ex2 = Assert.Throws<WorkshopException>(() => client.CommitSessionOrThrow(5L, true, saved, 999, sessionAfterLogOff));
         Assert.Equal(WorkshopErrorKind.NetworkError, ex2.Kind);
@@ -660,7 +661,7 @@ public sealed class EngineTests : IDisposable
         // 4. Healthy LoggingOn state with matching generation commits cleanly.
         isConnectedField.SetValue(client, true);
         phaseField.SetValue(client, Enum.Parse(phaseEnum, "LoggingOn"));
-        var healthySession = new WorkshopVaultClient.SessionHandle(new Client(new SteamClient()), cache: null);
+        var healthySession = new WorkshopVaultClient.SessionHandle(client, 5, isAccount: true);
         client.CommitSessionOrThrow(5L, true, saved, 999, healthySession);
         Assert.True((bool)isLoggedInField.GetValue(client)!);
         Assert.Equal("LoggedOn", phaseField.GetValue(client)!.ToString());
@@ -690,10 +691,10 @@ public sealed class EngineTests : IDisposable
     }
 
     [Fact]
-    public void SessionLease_DefersDisposeUntilInFlightOperationCompletes()
+    public async Task SessionLease_DefersDisposeUntilInFlightOperationCompletes()
     {
-        var cdn = new Client(new SteamClient());
-        var handle = new WorkshopVaultClient.SessionHandle(cdn, cache: null);
+        await using var client = new WorkshopVaultClient();
+        var handle = new WorkshopVaultClient.SessionHandle(client, 1, isAccount: true);
         Assert.True(handle.TryAcquire());
 
         // Owner releases while an in-flight download still holds its lease.
@@ -847,6 +848,8 @@ public sealed class EngineTests : IDisposable
     [Fact]
     public async Task PublicCache_WaiterFallbackEvictsDeadFlight_StressTest()
     {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var deadline = timeout.Token;
         // (1) Owner faults with IOException (100 trials): uncancelled waiter must ALWAYS succeed.
         for (var trial = 0; trial < 100; trial++)
         {
@@ -859,8 +862,8 @@ public sealed class EngineTests : IDisposable
             var waiter = cache.GetOrFetchChunkAsync(chunk, () => Task.FromResult(payload), null, CancellationToken.None);
 
             gate.SetException(new IOException("owner transient failure"));
-            await Assert.ThrowsAsync<IOException>(() => owner);
-            Assert.Equal(payload, await waiter);
+            await Assert.ThrowsAsync<IOException>(() => owner.WaitAsync(deadline));
+            Assert.Equal(payload, await waiter.WaitAsync(deadline));
         }
 
         // (2) Owner cancels via linked outer ctA mirroring FileMaterializer (100 trials).
@@ -880,12 +883,12 @@ public sealed class EngineTests : IDisposable
                 return payload;
             }, null, linkedA.Token);
 
-            await started.Task;
+            await started.Task.WaitAsync(deadline);
             var waiter = cache.GetOrFetchChunkAsync(chunk, () => Task.FromResult(payload), null, CancellationToken.None);
 
             outerA.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => owner);
-            Assert.Equal(payload, await waiter);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => owner.WaitAsync(deadline));
+            Assert.Equal(payload, await waiter.WaitAsync(deadline));
         }
 
         // (3) End-to-end FileMaterializer (20 chunks, 2 concurrent downloads sharing PublicCache, 20 trials).
@@ -905,7 +908,7 @@ public sealed class EngineTests : IDisposable
         for (var trial = 0; trial < 20; trial++)
         {
             var cache = PublicCache.ForSession(isAuthenticated: false)!;
-            using var ctsA = new CancellationTokenSource();
+            using var ctsA = CancellationTokenSource.CreateLinkedTokenSource(deadline);
             var firstHit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var destA = Path.Combine(_root.FullName, $"stress-a-{trial}");
             var destB = Path.Combine(_root.FullName, $"stress-b-{trial}");
@@ -913,23 +916,23 @@ public sealed class EngineTests : IDisposable
             var taskA = FileMaterializer.MaterializeAsync(destA, [sharedFile], async (chunk, buf) =>
             {
                 firstHit.TrySetResult();
-                await Task.Delay(5, ctsA.Token);
+                await Task.Delay(Timeout.Infinite, ctsA.Token);
                 Array.Copy(fullData, (int)chunk.Offset, buf, 0, buf.Length);
                 return buf.Length;
             }, _ => { }, ctsA.Token, cache: cache);
 
+            // B must not populate every flight before A has even entered its fetch.
+            await firstHit.Task.WaitAsync(deadline);
             var taskB = FileMaterializer.MaterializeAsync(destB, [sharedFile], async (chunk, buf) =>
             {
                 await Task.Yield();
                 Array.Copy(fullData, (int)chunk.Offset, buf, 0, buf.Length);
                 return buf.Length;
-            }, _ => { }, CancellationToken.None, cache: cache);
+            }, _ => { }, deadline, cache: cache);
 
-            await firstHit.Task;
             ctsA.Cancel();
-
-            try { await taskA; } catch (OperationCanceledException) { }
-            await taskB;
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => taskA.WaitAsync(deadline));
+            await taskB.WaitAsync(deadline);
             Assert.Equal(fullData, File.ReadAllBytes(Path.Combine(destB, "data", "big.bin")));
         }
     }

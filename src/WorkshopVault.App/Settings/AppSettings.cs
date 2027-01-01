@@ -4,7 +4,11 @@ using WorkshopVault.Core;
 
 namespace WorkshopVault.App.Settings;
 
-/// <summary>User preferences persisted to <c>%LOCALAPPDATA%\WorkshopVault\settings.json</c>.</summary>
+/// <summary>
+/// Preferences live in settings.json under the default WorkshopVault data directory.
+/// The parent is %LOCALAPPDATA% on Windows, $XDG_DATA_HOME (default ~/.local/share)
+/// on Linux or ~/Library/Application Support on macOS. --data-dir leaves this path unchanged.
+/// </summary>
 public sealed class AppSettings
 {
     public const int CurrentSchemaVersion = 1;

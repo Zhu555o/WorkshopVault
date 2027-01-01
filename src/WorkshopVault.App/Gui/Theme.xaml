@@ -209,6 +209,8 @@
         </Setter>
     </Style>
 
+    <!-- Track uses half the button height for the minimum thumb. Short tracks need a 16px minimum. -->
+    <sys:Double x:Key="{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}">32</sys:Double>
     <Style TargetType="ScrollBar">
         <Setter Property="OverridesDefaultStyle" Value="True" />
         <Setter Property="Background" Value="Transparent" />
@@ -219,10 +221,6 @@
                 <ControlTemplate TargetType="ScrollBar">
                     <Grid Background="Transparent" Margin="0,2">
                         <Track x:Name="PART_Track" IsDirectionReversed="True">
-                            <Track.Resources>
-                                <!-- WPF Track enforces min thumb height = 0.5 * VerticalScrollBarButtonHeightKey (32px) without clipping or overflowing repeat buttons. -->
-                                <sys:Double x:Key="{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}">64</sys:Double>
-                            </Track.Resources>
                             <Track.DecreaseRepeatButton>
                                 <RepeatButton Style="{StaticResource M3ScrollPageButton}" Command="ScrollBar.PageUpCommand" />
                             </Track.DecreaseRepeatButton>
@@ -1123,7 +1121,7 @@
         </Setter>
     </Style>
 
-    <Style x:Key="M3ReadOnlyWellTextBox" TargetType="TextBox">
+    <Style x:Key="M3CompactReadOnlyWellTextBox" TargetType="TextBox">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{StaticResource M3OnSurfaceBrush}" />
         <Setter Property="SelectionBrush" Value="{StaticResource M3PrimaryContainerBrush}" />
@@ -1142,6 +1140,13 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+
+    <!-- The tall Licenses well retains a 32px minimum with native Track sizing. -->
+    <Style x:Key="M3ReadOnlyWellTextBox" TargetType="TextBox" BasedOn="{StaticResource M3CompactReadOnlyWellTextBox}">
+        <Style.Resources>
+            <sys:Double x:Key="{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}">64</sys:Double>
+        </Style.Resources>
     </Style>
 
     <Style TargetType="PasswordBox">
@@ -1286,10 +1291,10 @@
                             <Setter TargetName="Track" Property="Background" Value="{StaticResource M3PrimaryBrush}" />
                             <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource M3PrimaryBrush}" />
                             <Setter TargetName="Thumb" Property="Fill" Value="{StaticResource M3OnPrimaryBrush}" />
-                            <Setter TargetName="Thumb" Property="Width" Value="20" />
-                            <Setter TargetName="Thumb" Property="Height" Value="20" />
+                            <Setter TargetName="Thumb" Property="Width" Value="18" />
+                            <Setter TargetName="Thumb" Property="Height" Value="18" />
                             <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right" />
-                            <Setter TargetName="Thumb" Property="Margin" Value="0,0,2,0" />
+                            <Setter TargetName="Thumb" Property="Margin" Value="0,0,2.5,0" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="FocusRing" Property="Visibility" Value="Visible" />
@@ -1300,8 +1305,8 @@
                                 <Condition Property="IsKeyboardFocused" Value="True" />
                             </MultiTrigger.Conditions>
                             <Setter TargetName="FocusRing" Property="BorderBrush" Value="{StaticResource M3OnPrimaryBrush}" />
-                            <Setter TargetName="FocusRing" Property="Margin" Value="2" />
-                            <Setter TargetName="FocusRing" Property="CornerRadius" Value="11" />
+                            <Setter TargetName="FocusRing" Property="Margin" Value="1" />
+                            <Setter TargetName="FocusRing" Property="CornerRadius" Value="12" />
                         </MultiTrigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.38" />

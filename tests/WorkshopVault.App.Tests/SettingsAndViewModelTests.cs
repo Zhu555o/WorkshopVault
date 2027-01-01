@@ -1,3 +1,6 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using WorkshopVault.App.Settings;
 using WorkshopVault.App.ViewModels;
 using WorkshopVault.Core;
@@ -5,38 +8,51 @@ using Xunit;
 
 namespace WorkshopVault.App.Tests;
 
-public sealed class SettingsAndViewModelTests
+public sealed class SettingsAndViewModelTests : IDisposable
 {
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("wv-view-models-");
+
+    public void Dispose() => _root.Delete(recursive: true);
+
+    private FakeWorkshopBackend CreateBackend() => new()
+    {
+        Options = new WorkshopOptions { DataDirectory = _root.FullName }
+    };
+
     [Fact]
     public void SettingsStore_RoundTripsAndNormalizes()
     {
-        var path = Path.Combine(Path.GetTempPath(), "wv-settings-" + Guid.NewGuid().ToString("N"), "settings.json");
-        var store = new SettingsStore(path);
-        var s = new AppSettings
+        var temp = _root.CreateSubdirectory("roundtrip");
+        try
         {
-            OutputDirectory = "D:\\Mods",
-            FolderTemplate = "{appid}/{id}-{manifest}",
-            ConcurrentDownloads = 99,
-            MaxDownloadGb = -5,
-            ProxyUrl = " http://127.0.0.1:7890 ",
-            WriteMetadataSidecar = false
-        };
-        store.Save(s);
-        var loaded = store.Load();
-        Assert.Equal("D:\\Mods", loaded.OutputDirectory);
-        Assert.Equal("{appid}/{id}-{manifest}", loaded.FolderTemplate);
-        Assert.Equal(AppSettings.MaxConcurrency, loaded.ConcurrentDownloads);
-        Assert.True(loaded.MaxDownloadGb > 0);
-        Assert.Equal("http://127.0.0.1:7890", loaded.ProxyUrl);
-        Assert.False(loaded.WriteMetadataSidecar);
-        Assert.Null(store.LastError);
-        Directory.Delete(Path.GetDirectoryName(path)!, true);
+            var path = Path.Combine(temp.FullName, "settings.json");
+            var store = new SettingsStore(path);
+            var s = new AppSettings
+            {
+                OutputDirectory = "D:\\Mods",
+                FolderTemplate = "{appid}/{id}-{manifest}",
+                ConcurrentDownloads = 99,
+                MaxDownloadGb = -5,
+                ProxyUrl = " http://127.0.0.1:7890 ",
+                WriteMetadataSidecar = false
+            };
+            store.Save(s);
+            var loaded = store.Load();
+            Assert.Equal("D:\\Mods", loaded.OutputDirectory);
+            Assert.Equal("{appid}/{id}-{manifest}", loaded.FolderTemplate);
+            Assert.Equal(AppSettings.MaxConcurrency, loaded.ConcurrentDownloads);
+            Assert.True(loaded.MaxDownloadGb > 0);
+            Assert.Equal("http://127.0.0.1:7890", loaded.ProxyUrl);
+            Assert.False(loaded.WriteMetadataSidecar);
+            Assert.Null(store.LastError);
+        }
+        finally { temp.Delete(recursive: true); }
     }
 
     [Fact]
     public void SettingsViewModel_ValidatesProxyAndPreviewsTemplate()
     {
-        var backend = new FakeWorkshopBackend();
+        var backend = CreateBackend();
         var store = new SettingsStore(Path.Combine(backend.Options.DataDirectory, "settings.json"));
         var vm = new SettingsViewModel(store, backend, new AppSettings { OutputDirectory = "C:\\Out", FolderTemplate = "{appid}/{id}-{title}-{manifest}" });
         Assert.Contains("294100", vm.TemplatePreview);
@@ -55,7 +71,7 @@ public sealed class SettingsAndViewModelTests
     [Fact]
     public async Task MainViewModel_QueryFilterCompareAndDownloadQueue()
     {
-        var backend = new FakeWorkshopBackend();
+        var backend = CreateBackend();
         var item = FakeWorkshopBackend.MakeItem(2009463077, "Harmony", 9001);
         backend.Items[item.PublishedFileId] = item;
         backend.Histories[item.PublishedFileId] = new WorkshopHistoryPage(
@@ -144,7 +160,7 @@ public sealed class SettingsAndViewModelTests
     [Fact]
     public async Task MainViewModel_CapsStartupRecentQueries_And_DeduplicatesManifestIds()
     {
-        var backend = new FakeWorkshopBackend();
+        var backend = CreateBackend();
         var item = FakeWorkshopBackend.MakeItem(2009463077, "Harmony", 9001);
         backend.Items[item.PublishedFileId] = item;
         backend.Histories[item.PublishedFileId] = new WorkshopHistoryPage(
@@ -206,7 +222,7 @@ public sealed class SettingsAndViewModelTests
         Assert.IsType<InvalidOperationException>(captured);
         Assert.False(cmd.IsRunning);
 
-        var backend = new FakeWorkshopBackend();
+        var backend = CreateBackend();
         var item = FakeWorkshopBackend.MakeItem(2009463077, "Harmony", 9001);
         backend.Items[item.PublishedFileId] = item;
         backend.Histories[item.PublishedFileId] = new WorkshopHistoryPage(
@@ -242,16 +258,12 @@ public sealed class SettingsAndViewModelTests
 
         // Format.PhaseLabel maps legacy-download.
         Assert.Equal("下载中", WorkshopVault.App.Services.Format.PhaseLabel("legacy-download"));
-
-        Directory.Delete(badSettingsDir, true);
-        if (Directory.Exists(backend.Options.DataDirectory))
-            Directory.Delete(backend.Options.DataDirectory, true);
     }
 
     [Fact]
     public async Task MainViewModel_CoalescesConcurrentConnects_BlocksAnonDowngrade_AndValidatesResultCode()
     {
-        var backend = new FakeWorkshopBackend();
+        var backend = CreateBackend();
         var item = FakeWorkshopBackend.MakeItem(2009463077, "Harmony", 9001);
         backend.Items[item.PublishedFileId] = item;
         backend.Items[99999] = FakeWorkshopBackend.MakeItem(99999, "", 0) with { ResultCode = 9 };
@@ -324,15 +336,52 @@ public sealed class SettingsAndViewModelTests
         var reloaded = store.Load();
         Assert.Equal("D:\\CustomData", reloaded.DataDirectory);
         Assert.Equal(["2009463077"], reloaded.RecentQueries);
+    }
 
-        if (Directory.Exists(backend.Options.DataDirectory))
-            Directory.Delete(backend.Options.DataDirectory, true);
+    [Fact]
+    public async Task MainViewModel_AutoReconnectUsesSingleAuthSnapshotAndRejectsAccountMismatch()
+    {
+        var backend = CreateBackend();
+        var item = FakeWorkshopBackend.MakeItem(2009463077, "Harmony", 9001);
+        backend.Items[item.PublishedFileId] = item;
+        backend.Histories[item.PublishedFileId] = new WorkshopHistoryPage(
+            item.PublishedFileId, 9001, item.TimeUpdated, 0, null, 1,
+            [new WorkshopRevision(9001, DateTimeOffset.UtcNow, 1, "notes", "notes", true)],
+            DateTimeOffset.UtcNow, false, true, false);
+
+        var store = new SettingsStore(Path.Combine(backend.Options.DataDirectory, "settings.json"));
+        var ui = new FakeUiServices();
+        var vm = new MainViewModel(backend, store, new AppSettings { OutputDirectory = Path.GetTempPath(), AutoLoginWithSavedAccount = true }, ui);
+
+        // 1. AuthStatus snapshot reports alice2 saved while disconnected session was alice1.
+        // Even if separate SavedAccount property says alice1, MainViewModel must rely solely on the AuthStatus snapshot.
+        backend.SavedLogin = true;
+        backend.SavedAccount = "alice1";
+        backend.AuthStatus = new(IsLoggedIn: false, IsAnonymous: false, AccountName: "alice1", SteamId: 1, CellId: 1, HasSavedLogin: true, SavedAccountName: "alice2");
+        vm.QueryInput = "2009463077";
+        await vm.QueryAsync();
+        Assert.Equal(0, backend.LoginSavedCalls);
+        Assert.Equal(0, backend.ConnectAnonymousCalls);
+        Assert.Null(vm.CurrentItem);
+        Assert.Contains(ui.Messages, m => m.Contains("匿名模式"));
+
+        // 2. AuthStatus snapshot matches alice1, but saved credentials swap to alice2 before LoginWithSavedAsync runs.
+        ui.Messages.Clear();
+        backend.SavedLogin = true;
+        backend.SavedAccount = "alice2";
+        backend.AuthStatus = new(IsLoggedIn: false, IsAnonymous: false, AccountName: "alice1", SteamId: 1, CellId: 1, HasSavedLogin: true, SavedAccountName: "alice1");
+        await vm.QueryAsync();
+        Assert.Equal(1, backend.LoginSavedCalls);
+        Assert.Equal(1, backend.LogoutCalls);
+        Assert.Equal(0, backend.ConnectAnonymousCalls);
+        Assert.Null(vm.CurrentItem);
+        Assert.Contains(ui.Messages, m => m.Contains("alice2") && m.Contains("alice1"));
     }
 
     [Fact]
     public void SettingsViewModel_ExposesAboutMetadata_AndValidatesExternalHttpsUrls()
     {
-        var backend = new FakeWorkshopBackend();
+        var backend = CreateBackend();
         var store = new SettingsStore(Path.Combine(backend.Options.DataDirectory, "settings.json"));
         var vm = new SettingsViewModel(store, backend, new AppSettings());
 
@@ -360,6 +409,14 @@ public sealed class SettingsAndViewModelTests
             "http://github.com/Zhu555o/WorkshopVault",
             "file:///C:/Windows/System32/cmd.exe",
             "javascript:alert(1)",
+            "data:text/html,hello",
+            "//github.com/Zhu555o",
+            @"C:\ugc\42\mod.zip",
+            "https:///path",
+            "https://example.com/\0bad",
+            "\thttps://github.com/",
+            "https://github.com/\n",
+            "https://example.com:99999/",
             "cmd.exe",
             "https://github.com/Zhu555o/WorkshopVault\r\n--bad",
             "https://"
@@ -376,8 +433,132 @@ public sealed class SettingsAndViewModelTests
             out var launchErr,
             _ => throw new InvalidOperationException("no browser registered")));
         Assert.Contains("no browser registered", launchErr);
+    }
 
-        if (Directory.Exists(backend.Options.DataDirectory))
-            Directory.Delete(backend.Options.DataDirectory, true);
+    private async Task<(MainViewModel Vm, FakeWorkshopBackend Backend)> QueryLegacyAsync(
+        IUiServices ui, ulong current = 9001, ulong historical = 8001)
+    {
+        var backend = CreateBackend();
+        var item = FakeWorkshopBackend.MakeItem(42, "Legacy", current) with
+        {
+            FileUrl = "https://cdn.steamusercontent.com/ugc/9001/abcdef/"
+        };
+        Assert.True(item.IsLegacyUgc);
+        backend.Items[42] = item;
+        backend.Histories[42] = new(42, current, item.TimeUpdated, 0, null, 2,
+            [new(current, item.TimeUpdated, 2, "new", "new", true), new(historical, item.TimeCreated, 1, "old", "old")],
+            DateTimeOffset.UtcNow, false, true, false);
+        var settings = new AppSettings { OutputDirectory = _root.FullName };
+        var vm = new MainViewModel(backend, new SettingsStore(Path.Combine(_root.FullName, "settings.json")),
+            settings, ui) { QueryInput = "42" };
+        await vm.QueryAsync();
+        vm.SelectedRevision = vm.Revisions.Single(r => !r.IsCurrent);
+        return (vm, backend);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LegacyHistory_KeepsRequestedHandlesForSingleAndBatchDownloads(bool batch)
+    {
+        var (vm, backend) = await QueryLegacyAsync(new FakeUiServices());
+        if (batch)
+        {
+            foreach (var row in vm.Revisions) row.IsSelected = true;
+            vm.EnqueueSelectedRevisions();
+        }
+        else vm.DownloadSingleRevisionCommand.Execute(null);
+
+        ulong?[] expected = batch ? [9001, 8001] : [8001];
+        Assert.Equal(expected, vm.DownloadQueue.Select(row => row.Request.ManifestId));
+        Assert.Equal(expected, backend.DownloadRequests.Select(r => r.ManifestId));
+    }
+
+    [Fact]
+    public async Task LegacyHistory_HandlelessRowsNeverRequestLatest()
+    {
+        var ui = new FakeUiServices();
+        var (vm, backend) = await QueryLegacyAsync(ui, 0, ulong.MaxValue);
+        vm.DownloadSingleRevisionCommand.Execute(null);
+        foreach (var row in vm.Revisions) row.IsSelected = true;
+        vm.EnqueueSelectedRevisions();
+        Assert.Empty(vm.DownloadQueue);
+        Assert.Empty(backend.DownloadRequests);
+        Assert.Equal(2, ui.Messages.Count);
+        Assert.All(ui.Messages, message => Assert.Contains("Manifest ID", message));
+        Assert.True(vm.DownloadLatestCommand.CanExecute(null));
+        vm.DownloadLatestCommand.Execute(null);
+        Assert.Null(Assert.Single(backend.DownloadRequests).ManifestId);
+    }
+
+    [Fact]
+    public async Task LegacyHistory_DuplicateHandlesEnqueueOnePinnedDownload()
+    {
+        var (vm, backend) = await QueryLegacyAsync(new FakeUiServices(), 9001, 9001);
+        foreach (var row in vm.Revisions) row.IsSelected = true;
+        vm.EnqueueSelectedRevisions();
+        Assert.Equal(9001UL, Assert.Single(vm.DownloadQueue).Request.ManifestId);
+        Assert.Equal(9001UL, Assert.Single(backend.DownloadRequests).ManifestId);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Clipboard_ReportsEachCopyResultAndRecordsOnlySuccessfulText(bool succeeds)
+    {
+        var ui = new FakeUiServices { CopySucceeds = succeeds };
+        var (vm, backend) = await QueryLegacyAsync(ui);
+        var settings = new SettingsViewModel(new SettingsStore(Path.Combine(_root.FullName, "settings.json")), backend, new AppSettings());
+        Assert.Equal(succeeds, settings.TryCopyRepositoryLink(ui, out var message));
+        Assert.Equal(succeeds ? SettingsViewModel.RepositoryUrl : null, ui.CopiedText);
+        Assert.Contains(succeeds ? "已复制" : "复制失败", message);
+        foreach (var (command, expected) in new[] { (vm.CopyItemIdCommand, "42"), (vm.CopyManifestCommand, "9001"), (vm.CopySelectedManifestCommand, "8001") })
+        {
+            ui.CopiedText = null;
+            vm.StatusMessage = "";
+            command.Execute(null);
+            Assert.Equal(succeeds ? expected : null, ui.CopiedText);
+            Assert.Contains(succeeds ? "已复制" : "复制失败", vm.StatusMessage);
+        }
+    }
+
+    [Fact]
+    public async Task ScrollBars_ShortTracksRetainThumbAndTallWellsKeepLargeTarget()
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var theme = (ResourceDictionary)Application.LoadComponent(
+                    new Uri("/WorkshopVault;component/Gui/Theme.xaml", UriKind.Relative));
+                double ThumbHeight(int height, bool tall)
+                {
+                    var well = new TextBox
+                    {
+                        Style = (Style)theme[tall ? "M3ReadOnlyWellTextBox" : "M3CompactReadOnlyWellTextBox"],
+                        Text = string.Concat(Enumerable.Repeat("Line\n", 500))
+                    };
+                    var host = new Border { Resources = theme, Child = well };
+                    host.Measure(new Size(200, height));
+                    host.Arrange(new Rect(0, 0, 200, height));
+                    host.UpdateLayout();
+                    var viewer = Assert.IsType<ScrollViewer>(well.Template.FindName("PART_ContentHost", well));
+                    var bar = Assert.IsType<ScrollBar>(viewer.Template.FindName("PART_VerticalScrollBar", viewer));
+                    Assert.Equal(Visibility.Visible, bar.Visibility);
+                    var track = Assert.IsType<Track>(bar.Template.FindName("PART_Track", bar));
+                    Assert.Equal(Visibility.Visible, track.Visibility);
+                    return track.Thumb.ActualHeight;
+                }
+                Assert.InRange(ThumbHeight(28, false), 14, 24);
+                Assert.Equal(32, ThumbHeight(200, true));
+                completion.SetResult();
+            }
+            catch (Exception ex) { completion.SetException(ex); }
+            finally { System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown(); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        await completion.Task.WaitAsync(TimeSpan.FromSeconds(10));
     }
 }

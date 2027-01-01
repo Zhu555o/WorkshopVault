@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Media;
@@ -58,7 +59,7 @@ public sealed class WpfUiServices(
         {
             if (!Directory.Exists(path) && !File.Exists(path))
                 Directory.CreateDirectory(path);
-            Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
+            using var _ = Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
         }
         catch (Exception ex)
         {
@@ -71,7 +72,7 @@ public sealed class WpfUiServices(
         if (string.IsNullOrWhiteSpace(url)) return;
         try
         {
-            Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+            using var _ = Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
         }
         catch (Exception ex)
         {
@@ -79,9 +80,24 @@ public sealed class WpfUiServices(
         }
     }
 
-    public void CopyText(string text)
+    public bool CopyText(string text)
     {
-        try { Clipboard.SetText(text); } catch { }
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                Clipboard.SetText(text);
+                return true;
+            }
+            catch (COMException ex) when (ex.HResult == unchecked((int)0x800401D0) && attempt < 2)
+            {
+                Thread.Sleep(15); // CLIPBRD_E_CANT_OPEN while another application owns the clipboard.
+            }
+            catch (Exception ex) when (ex is ExternalException or ThreadStateException or InvalidOperationException)
+            {
+                return false;
+            }
+        }
     }
 
     public void ShowMessage(string title, string message, bool isError = false) =>

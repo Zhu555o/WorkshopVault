@@ -1,6 +1,8 @@
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 
 namespace WorkshopVault.Core.Auth;
 
@@ -32,20 +34,12 @@ public interface ICredentialStore
 /// </summary>
 public sealed class DpapiCredentialStore(string filePath) : ICredentialStore
 {
-    private const int MaxBlobBytes = 65536;
+    private const int MaxBlobBytes = CredentialPayloadCodec.MaxBlobBytes;
     private readonly string _path = Path.GetFullPath(filePath);
 
     public string FilePath => _path;
 
-    private string LockPath
-    {
-        get
-        {
-            var dir = Path.GetDirectoryName(_path) ?? Path.GetTempPath();
-            var trimmed = dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            return trimmed + ".wv-login.lock";
-        }
-    }
+    internal string LockPath => CredentialPayloadCodec.SiblingLockPathFor(_path);
 
     public bool HasSavedLogin() => Load() != null;
 
@@ -53,37 +47,75 @@ public sealed class DpapiCredentialStore(string filePath) : ICredentialStore
 
     public CredentialRecord? Load()
     {
-        if (!OperatingSystem.IsWindows()) return null;
-        return LoadWindows();
+        try { return LoadStrict(); }
+        catch (WorkshopException) { return null; }
     }
 
-    [SupportedOSPlatform("windows")]
-    private CredentialRecord? LoadWindows()
+    internal CredentialRecord? LoadStrict()
     {
+        if (!OperatingSystem.IsWindows())
+            throw new WorkshopException(WorkshopErrorKind.PlatformNotSupported, "Windows DPAPI is unavailable on this platform.");
+
+        static WorkshopException ReadFailure() => new(WorkshopErrorKind.IoError,
+            "Cannot read the saved Steam login. Check file access or explicitly forget the login before retrying.");
+
         try
         {
             using var stream = File.Open(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (stream.Length is <= 0 or > MaxBlobBytes) return null;
-            var blob = new byte[stream.Length];
+            var length = stream.Length;
+            if (length is <= 0 or > MaxBlobBytes) throw ReadFailure();
+            var blob = new byte[length];
             stream.ReadExactly(blob);
             var plaintext = ProtectedData.Unprotect(blob, null, DataProtectionScope.CurrentUser);
             try
             {
                 var dto = JsonSerializer.Deserialize<StoredDto>(plaintext);
-                return dto is { AccountName.Length: > 0, RefreshToken.Length: > 0 }
-                    ? new CredentialRecord(dto.AccountName, dto.RefreshToken)
-                    : null;
+                if (string.IsNullOrWhiteSpace(dto?.AccountName) || string.IsNullOrWhiteSpace(dto.RefreshToken))
+                    throw ReadFailure();
+                return new CredentialRecord(dto.AccountName, dto.RefreshToken);
             }
             finally
             {
                 CryptographicOperations.ZeroMemory(plaintext);
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException or JsonException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException && IsConfirmedAbsent())
         {
             return null;
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException or JsonException)
+        {
+            // Decryption and parser diagnostics can contain credential data.
+            throw ReadFailure();
+        }
     }
+
+    private bool IsConfirmedAbsent()
+    {
+        // Windows also reports PATH_NOT_FOUND for a missing drive or a file in the
+        // middle of the path. Only a missing suffix under a real directory is new.
+        for (var path = _path; path != null; path = Path.GetDirectoryName(path))
+        {
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(path); }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { continue; }
+
+            if (path == _path || (attributes & FileAttributes.Directory) == 0) return false;
+            if ((attributes & FileAttributes.ReparsePoint) == 0) return Directory.Exists(path);
+
+            // Directory.Exists can succeed on the junction itself. Follow it and verify the target.
+            const uint readAttributes = 0x80;
+            const uint backupSemantics = 0x02000000;
+            using var target = CreateFileW(path, readAttributes, FileShare.ReadWrite | FileShare.Delete,
+                0, FileMode.Open, backupSemantics, 0);
+            return !target.IsInvalid && (File.GetAttributes(target) & FileAttributes.Directory) != 0;
+        }
+        return false;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share,
+        nint security, FileMode creation, uint flags, nint template);
 
     public void Save(CredentialRecord credentials, CredentialRecord? expectedPrevious = null, bool checkExpectedPrevious = false)
     {
@@ -115,11 +147,14 @@ public sealed class DpapiCredentialStore(string filePath) : ICredentialStore
             CryptographicOperations.ZeroMemory(plaintext);
         }
 
+        if (blob.Length > MaxBlobBytes)
+            throw new WorkshopException(WorkshopErrorKind.InvalidArgument, "Protected credential exceeds 64 KiB.");
+
         var parentDir = Path.GetDirectoryName(_path);
         if (!string.IsNullOrEmpty(parentDir)) Directory.CreateDirectory(parentDir);
 
         using var lockHandle = AcquireLock();
-        if (checkExpectedPrevious && !Matches(LoadWindows(), expectedPrevious))
+        if (checkExpectedPrevious && !Matches(LoadStrict(), expectedPrevious))
         {
             throw new WorkshopException(
                 WorkshopErrorKind.IoError,
@@ -144,16 +179,30 @@ public sealed class DpapiCredentialStore(string filePath) : ICredentialStore
     {
         if (!OperatingSystem.IsWindows()) return false;
         using var lockHandle = AcquireLock();
-        if (!File.Exists(_path)) return false;
-        File.Delete(_path);
-        return true;
+        try
+        {
+            // File.Exists hides access errors and File.Delete silently accepts missing paths.
+            var attributes = File.GetAttributes(_path);
+            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                throw new WorkshopException(WorkshopErrorKind.IoError, "The saved Steam login path is not a regular file.");
+            File.Delete(_path);
+            return true;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException && IsConfirmedAbsent())
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new WorkshopException(WorkshopErrorKind.IoError, "Cannot remove the saved Steam login. Check file access.");
+        }
     }
 
     public bool ForgetMatching(CredentialRecord expected)
     {
         if (!OperatingSystem.IsWindows()) return false;
         using var lockHandle = AcquireLock();
-        if (!Matches(LoadWindows(), expected)) return false;
+        if (!Matches(Load(), expected)) return false;
         if (!File.Exists(_path)) return false;
         File.Delete(_path);
         return true;
@@ -165,16 +214,11 @@ public sealed class DpapiCredentialStore(string filePath) : ICredentialStore
     /// </summary>
     internal Action? CreateDeferredSave(CredentialRecord value, bool remember, CredentialRecord? previous)
     {
-        if (!remember || !OperatingSystem.IsWindows()) return null;
+        if (!remember) return null;
         return () => Save(value, previous, checkExpectedPrevious: true);
     }
 
-    private FileStream AcquireLock()
-    {
-        var lockDir = Path.GetDirectoryName(LockPath);
-        if (!string.IsNullOrEmpty(lockDir)) Directory.CreateDirectory(lockDir);
-        return File.Open(LockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-    }
+    private FileStream AcquireLock() => CredentialPayloadCodec.AcquireLock(LockPath)!;
 
     private static bool Matches(CredentialRecord? a, CredentialRecord? b) =>
         a?.AccountName == b?.AccountName && a?.RefreshToken == b?.RefreshToken;

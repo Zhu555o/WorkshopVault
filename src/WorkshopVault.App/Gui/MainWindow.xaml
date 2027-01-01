@@ -405,7 +405,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="2.2*" MinHeight="104" />
                             <RowDefinition Height="10" />
-                            <RowDefinition Height="*" MinHeight="104" />
+                            <RowDefinition Height="*" MinHeight="120" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
@@ -582,6 +582,10 @@
                                         </StackPanel>
                                     </Border>
 
+                                    <Button Grid.Column="2" Style="{StaticResource M3CompactTonalButton}"
+                                            HorizontalAlignment="Right" Margin="0,0,8,0" Content="下载最新版"
+                                            Command="{Binding DownloadLatestCommand}"
+                                            Visibility="{Binding CurrentItem.IsLegacyUgc, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
                                     <Button Grid.Column="3" Style="{StaticResource M3CompactTonalButton}"
                                             Command="{Binding DownloadSingleRevisionCommand}">
                                         <StackPanel Orientation="Horizontal">
@@ -594,7 +598,7 @@
                                 </Grid>
 
                                 <Border Style="{StaticResource M3CardInset}" Padding="12,8">
-                                    <TextBox Style="{StaticResource M3ReadOnlyWellTextBox}"
+                                    <TextBox Style="{StaticResource M3CompactReadOnlyWellTextBox}"
                                              Text="{Binding SelectedChangelogText, Mode=OneWay}"
                                              FontSize="13" />
                                 </Border>
@@ -830,7 +834,7 @@
                                             <Path Data="{StaticResource IconDownload}"
                                                   Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                                   Width="15" Height="15" Stretch="Uniform" Margin="0,0,6,0" />
-                                            <TextBlock Text="批量下载选中项" VerticalAlignment="Center" />
+                                            <TextBlock Text="下载选中项最新版" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
                                 </StackPanel>

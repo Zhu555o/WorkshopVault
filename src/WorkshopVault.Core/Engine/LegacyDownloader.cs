@@ -1,19 +1,48 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.Win32.SafeHandles;
 
 namespace WorkshopVault.Core.Engine;
 
-/// <summary>
-/// Downloads legacy non-depot Workshop UGC items (where <c>hcontent_file == 0</c> and
-/// <c>file_url</c> is provided) with validator-guarded HTTP Range resume (<c>If-Range</c>),
-/// 416 recovery, size limits, progress reporting, and atomic move into the destination directory.
-/// </summary>
+/// <summary>Downloads non-depot UGC with resource-bound If-Range resume and same-directory publication.</summary>
 public static class LegacyDownloader
 {
     private const int MaxRedirects = 5;
+    private const int MaxSubRangeRequests = 128;
+    private const int MetadataVersion = 3;
+    private const int MaxMetadataBytes = 4096;
 
-    public static async Task<(string FilePath, long BytesDownloaded, long BytesReused, long ElapsedMs)> DownloadAsync(
+    private static readonly JsonSerializerOptions MetadataJson = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true,
+        AllowDuplicateProperties = false,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    };
+
+    private sealed record PartialMetadata(int Version, ulong PublishedFileId,
+        string OriginalUrlSha256, string EffectiveUrlSha256, string Validator,
+        long? ExpectedTotalLength, long PartialLength, string PartialSha256);
+
+    private sealed record Representation(string EffectiveUrlSha256, RangeConditionHeaderValue Validator, long? Total);
+    private sealed record ByteRange(long Total, long? First = null, long? Last = null);
+
+    public static Task<(string FilePath, long BytesDownloaded, long BytesReused, long ElapsedMs)> DownloadAsync(
+        HttpClient httpClient, ulong publishedFileId, string fileUrl, string destinationDirectory,
+        string? suggestedFileName, ulong maxBytes, bool resume, bool allowHttpForTesting = false,
+        IProgress<DownloadProgress>? progress = null, CancellationToken ct = default) =>
+        DownloadCoreAsync(httpClient, publishedFileId, fileUrl, destinationDirectory, suggestedFileName,
+            maxBytes, resume, openLock: null, allowHttpForTesting, progress, ct);
+
+    internal static async Task<(string FilePath, long BytesDownloaded, long BytesReused, long ElapsedMs)> DownloadCoreAsync(
         HttpClient httpClient,
         ulong publishedFileId,
         string fileUrl,
@@ -21,309 +50,353 @@ public static class LegacyDownloader
         string? suggestedFileName,
         ulong maxBytes,
         bool resume,
+        Func<FileStream>? openLock,
         bool allowHttpForTesting = false,
         IProgress<DownloadProgress>? progress = null,
         CancellationToken ct = default)
     {
         if (!Uri.TryCreate(fileUrl, UriKind.Absolute, out var uri))
             throw new WorkshopException(WorkshopErrorKind.LegacyNoUrl, "Legacy item has an invalid download URL.", publishedFileId: publishedFileId);
-
         if (!IsAllowedScheme(uri, allowHttpForTesting))
-            throw new WorkshopException(WorkshopErrorKind.NetworkError, "Refusing non-HTTPS legacy Workshop download URL.", publishedFileId: publishedFileId);
+            throw NetworkError("Refusing non-HTTPS legacy Workshop download URL.");
 
-        var fileName = SanitizeFileName(suggestedFileName, uri, publishedFileId);
-        Directory.CreateDirectory(destinationDirectory);
-        var finalPath = Path.Combine(destinationDirectory, fileName);
-        var partialPath = Path.Combine(destinationDirectory, $".wv-legacy-{publishedFileId}-{fileName}.partial");
-        var metaPath = partialPath + ".meta";
-        var stopwatch = Stopwatch.StartNew();
+        var fileName = ResolveFileName(suggestedFileName, uri, publishedFileId);
+        var partial = $".wv-legacy-{publishedFileId}-{fileName}.partial";
+        var stage = resume ? partial : $".wv-legacy-{publishedFileId}-{Guid.NewGuid():N}.tmp";
+        var meta = partial + ".meta";
+        var originalHash = UrlDigest(uri);
+        var timer = Stopwatch.StartNew();
+        long lastReport = -1, reused = 0, position = 0;
 
-        long existingBytes = 0;
-        string? savedValidator = null;
-        if (File.Exists(partialPath))
+        WorkshopException NetworkError(string message) =>
+            new(WorkshopErrorKind.NetworkError, message, publishedFileId: publishedFileId);
+
+        void Report(long? total, bool complete)
         {
-            var info = new FileInfo(partialPath);
-            if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
-            {
-                throw new WorkshopException(
-                    WorkshopErrorKind.IoError,
-                    "Refusing to access a reparse-point partial download file.",
-                    publishedFileId: publishedFileId);
-            }
-
-            if (resume && info.Length > 0 && (ulong)info.Length <= maxBytes)
-            {
-                existingBytes = info.Length;
-                savedValidator = ReadValidator(metaPath);
-            }
-            else if (!resume)
-            {
-                TryDelete(partialPath);
-                TryDelete(metaPath);
-            }
+            var elapsed = timer.ElapsedMilliseconds;
+            if (progress == null || (!complete && lastReport >= 0 && elapsed - lastReport < 200)) return;
+            progress.Report(new DownloadProgress(publishedFileId, Phase: "legacy-download",
+                BytesDownloaded: position - reused, TotalBytes: total ?? 0, BytesReused: reused,
+                BytesRepeated: 0, ChunksCompleted: complete ? 1 : 0, TotalChunks: complete ? 1 : 0,
+                ElapsedMs: elapsed, Retries: 0, Switches: 0, ConnectMs: null, CurrentFile: fileName));
+            lastReport = elapsed;
         }
 
-        for (var attempt = 0; attempt < 2; attempt++)
-        {
-            using var response = await SendWithSafeRedirectsAsync(
-                httpClient,
-                uri,
-                existingBytes,
-                savedValidator,
-                allowHttpForTesting,
-                publishedFileId,
-                ct).ConfigureAwait(false);
-            if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && existingBytes > 0)
-            {
-                var remoteLength = response.Content.Headers.ContentRange?.Length;
-                if (remoteLength.HasValue && remoteLength.Value == existingBytes)
-                {
-                    File.Move(partialPath, finalPath, overwrite: true);
-                    TryDelete(metaPath);
-                    ReportComplete(progress, publishedFileId, fileName, 0, existingBytes, existingBytes, stopwatch.ElapsedMilliseconds);
-                    return (finalPath, 0, existingBytes, stopwatch.ElapsedMilliseconds);
-                }
-
-                // Partial file is stale/oversized: discard and retry once cleanly from byte 0.
-                TryDelete(partialPath);
-                TryDelete(metaPath);
-                existingBytes = 0;
-                savedValidator = null;
-                if (attempt == 0) continue;
-            }
-
-            if (!response.IsSuccessStatusCode)
-            {
-                throw WorkshopException.FromHttpStatus(response.StatusCode, "Legacy UGC download", publishedFileId: publishedFileId);
-            }
-
-            var isResuming = existingBytes > 0 && response.StatusCode == HttpStatusCode.PartialContent;
-            if (isResuming && response.Content.Headers.ContentRange?.From != existingBytes)
-            {
-                // Missing or mismatched Content-Range on 206: restart cleanly rather than splicing.
-                TryDelete(partialPath);
-                TryDelete(metaPath);
-                existingBytes = 0;
-                savedValidator = null;
-                if (attempt == 0) continue;
-                isResuming = false;
-            }
-
-            if (!isResuming) existingBytes = 0;
-
-            var responseValidator = ExtractValidator(response);
-            if (!string.IsNullOrEmpty(responseValidator))
-                TryWriteValidator(metaPath, responseValidator);
-            else if (!isResuming)
-                TryDelete(metaPath);
-
-            var contentLength = response.Content.Headers.ContentLength;
-            long totalExpected = 0;
-            if (contentLength.HasValue)
-            {
-                if (contentLength.Value < 0 || existingBytes > long.MaxValue - contentLength.Value)
-                    throw new WorkshopException(
-                        WorkshopErrorKind.InvalidManifest,
-                        $"Legacy item size exceeds configured limit ({maxBytes} bytes).",
-                        publishedFileId: publishedFileId);
-                totalExpected = existingBytes + contentLength.Value;
-            }
-            if (totalExpected > 0 && (ulong)totalExpected > maxBytes)
-                throw new WorkshopException(
-                    WorkshopErrorKind.InvalidManifest,
-                    $"Legacy item size ({totalExpected} bytes) exceeds configured limit ({maxBytes} bytes).",
-                    publishedFileId: publishedFileId);
-
-            long writtenThisRun = 0;
-            long lastReportMs = -1;
-            await using (var remote = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-            await using (var local = new FileStream(
-                partialPath,
-                isResuming ? FileMode.Append : FileMode.Create,
-                FileAccess.Write,
-                FileShare.None,
-                bufferSize: 65536,
-                useAsync: true))
-            {
-                var buffer = new byte[65536];
-                while (true)
-                {
-                    var read = await remote.ReadAsync(buffer, ct).ConfigureAwait(false);
-                    if (read == 0) break;
-
-                    writtenThisRun += read;
-                    if ((ulong)existingBytes + (ulong)writtenThisRun > maxBytes)
-                        throw new WorkshopException(
-                            WorkshopErrorKind.InvalidManifest,
-                            $"Legacy download exceeded configured size limit ({maxBytes} bytes).",
-                            publishedFileId: publishedFileId);
-
-                    await local.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-
-                    var elapsed = stopwatch.ElapsedMilliseconds;
-                    if (progress != null && (lastReportMs < 0 || elapsed - lastReportMs >= 200))
-                    {
-                        progress.Report(new DownloadProgress(
-                            publishedFileId,
-                            Phase: "legacy-download",
-                            BytesDownloaded: writtenThisRun,
-                            TotalBytes: totalExpected,
-                            BytesReused: existingBytes,
-                            BytesRepeated: 0,
-                            ChunksCompleted: 0,
-                            TotalChunks: 0,
-                            ElapsedMs: elapsed,
-                            Retries: 0,
-                            Switches: 0,
-                            ConnectMs: null,
-                            CurrentFile: fileName));
-                        lastReportMs = elapsed;
-                    }
-                }
-            }
-
-            var finalSize = existingBytes + writtenThisRun;
-            File.Move(partialPath, finalPath, overwrite: true);
-            TryDelete(metaPath);
-
-            ReportComplete(progress, publishedFileId, fileName, writtenThisRun, existingBytes, finalSize, stopwatch.ElapsedMilliseconds);
-            return (finalPath, writtenThisRun, existingBytes, stopwatch.ElapsedMilliseconds);
-        }
-
-        throw new WorkshopException(WorkshopErrorKind.NetworkError, "Legacy UGC download failed after retry.", publishedFileId: publishedFileId);
-    }
-
-    private static bool IsAllowedScheme(Uri uri, bool allowHttpForTesting) =>
-        uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ||
-        (allowHttpForTesting && uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) && uri.IsLoopback);
-
-    private static async Task<HttpResponseMessage> SendWithSafeRedirectsAsync(
-        HttpClient httpClient,
-        Uri initialUri,
-        long existingBytes,
-        string? savedValidator,
-        bool allowHttpForTesting,
-        ulong publishedFileId,
-        CancellationToken ct)
-    {
-        var currentUri = initialUri;
-        for (var hops = 0; hops <= MaxRedirects; hops++)
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
-            if (existingBytes > 0)
-            {
-                request.Headers.Range = new RangeHeaderValue(existingBytes, null);
-                if (TryBuildIfRange(savedValidator, out var ifRange))
-                    request.Headers.IfRange = ifRange;
-            }
-
-            var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-            if (response.StatusCode is not (
-                HttpStatusCode.MovedPermanently or
-                HttpStatusCode.Found or
-                HttpStatusCode.SeeOther or
-                HttpStatusCode.TemporaryRedirect or
-                HttpStatusCode.PermanentRedirect))
-            {
-                return response;
-            }
-
-            var location = response.Headers.Location;
-            response.Dispose();
-            if (location == null)
-                throw new WorkshopException(WorkshopErrorKind.NetworkError, "Legacy Workshop redirect response omitted Location header.", publishedFileId: publishedFileId);
-
-            if (hops == MaxRedirects)
-                throw new WorkshopException(WorkshopErrorKind.NetworkError, "Legacy Workshop download exceeded maximum redirect count.", publishedFileId: publishedFileId);
-
-            var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
-            if (!IsAllowedScheme(nextUri, allowHttpForTesting))
-                throw new WorkshopException(WorkshopErrorKind.NetworkError, "Refusing insecure HTTP redirect during legacy Workshop download.", publishedFileId: publishedFileId);
-
-            currentUri = nextUri;
-        }
-
-        throw new WorkshopException(WorkshopErrorKind.NetworkError, "Legacy Workshop download exceeded maximum redirect count.", publishedFileId: publishedFileId);
-    }
-
-    private static void ReportComplete(
-        IProgress<DownloadProgress>? progress,
-        ulong publishedFileId,
-        string fileName,
-        long downloaded,
-        long reused,
-        long totalSize,
-        long elapsedMs)
-    {
-        progress?.Report(new DownloadProgress(
-            publishedFileId,
-            Phase: "legacy-download",
-            BytesDownloaded: downloaded,
-            TotalBytes: totalSize,
-            BytesReused: reused,
-            BytesRepeated: 0,
-            ChunksCompleted: 1,
-            TotalChunks: 1,
-            ElapsedMs: elapsedMs,
-            Retries: 0,
-            Switches: 0,
-            ConnectMs: null,
-            CurrentFile: fileName));
-    }
-
-    private static string? ExtractValidator(HttpResponseMessage response)
-    {
-        if (response.Headers.ETag != null)
-            return response.Headers.ETag.ToString();
-        if (response.Content.Headers.LastModified is { } lastMod)
-            return lastMod.ToString("R");
-        return null;
-    }
-
-    private static bool TryBuildIfRange(string? validator, out RangeConditionHeaderValue? value)
-    {
-        value = null;
-        if (string.IsNullOrWhiteSpace(validator)) return false;
-        if (EntityTagHeaderValue.TryParse(validator, out var etag))
-        {
-            value = new RangeConditionHeaderValue(etag);
-            return true;
-        }
-        if (DateTimeOffset.TryParse(validator, out var date))
-        {
-            value = new RangeConditionHeaderValue(date);
-            return true;
-        }
-        return false;
-    }
-
-    private static string? ReadValidator(string metaPath)
-    {
         try
         {
-            if (!File.Exists(metaPath)) return null;
-            var text = File.ReadAllText(metaPath).Trim();
-            return text.Length is > 0 and <= 512 ? text : null;
+            ct.ThrowIfCancellationRequested();
+            using var directory = DownloadDirectory.Open(destinationDirectory);
+            directory.CheckFile(partial + ".lock");
+            using var lease = resume ? await directory.LockAsync(partial + ".lock", openLock, ct).ConfigureAwait(false) : null;
+            directory.CheckFile(fileName);
+            directory.CheckFile(partial);
+            directory.CheckFile(meta);
+
+            using var local = directory.OpenFile(stage, resume ? FileMode.OpenOrCreate : FileMode.CreateNew, publishable: true);
+            using var digest = resume ? IncrementalHash.CreateHash(HashAlgorithmName.SHA256) : null;
+            var buffer = new byte[65536];
+            var published = false;
+            var dirty = false;
+            Representation? current = null;
+
+            void Invalidate()
+            {
+                dirty = false;
+                current = null;
+                if (resume) directory.Delete(meta);
+            }
+
+            void CheckSize(long length)
+            {
+                if (length >= 0 && (ulong)length <= maxBytes) return;
+                Invalidate();
+                throw new WorkshopException(WorkshopErrorKind.InvalidManifest,
+                    $"Legacy item exceeds configured limit ({maxBytes} bytes).", publishedFileId: publishedFileId);
+            }
+
+            try
+            {
+                if (resume)
+                {
+                    current = await ReadCheckpointAsync(directory, meta, publishedFileId, originalHash,
+                        local, digest!, buffer, maxBytes, ct).ConfigureAwait(false);
+                    if (current == null) Invalidate();
+                    else reused = position = local.Position;
+                }
+
+                for (var request = 0; ; request++)
+                {
+                    if (request >= MaxSubRangeRequests)
+                        throw NetworkError("Legacy download exceeded the range continuation limit.");
+
+                    var (message, effectiveHash, ranged) = await SendWithSafeRedirectsAsync(httpClient, uri,
+                        position, current, allowHttpForTesting, publishedFileId, ct).ConfigureAwait(false);
+                    using var response = message;
+                    var headers = response.Content.Headers;
+                    long? total, end;
+                    if (response.StatusCode == HttpStatusCode.OK)
+                    {
+                        total = end = headers.ContentLength;
+                        if (total.HasValue) CheckSize(total.Value);
+                        Invalidate(); // Never change a byte until the old binding is gone.
+                        local.SetLength(0);
+                        local.Position = position = reused = 0;
+                        if (resume && ExtractValidator(response) is { } validator)
+                        {
+                            digest!.GetHashAndReset();
+                            current = new Representation(effectiveHash, validator, total);
+                        }
+                    }
+                    else if (ranged && current != null && response.StatusCode is
+                             HttpStatusCode.PartialContent or HttpStatusCode.RequestedRangeNotSatisfiable)
+                    {
+                        ByteRange? range = null;
+                        if (headers.NonValidated.TryGetValues("Content-Range", out var values))
+                        {
+                            if (values.Count != 1)
+                                throw NetworkError("Duplicate legacy Content-Range.");
+                            range = ParseContentRange(values.First(), response.StatusCode)
+                                ?? throw NetworkError("Invalid legacy Content-Range.");
+                        }
+                        if (range == null || !current.Validator.Equals(ExtractValidator(response)))
+                        {
+                            // One clean retry. With no checkpoint the next request cannot be ranged.
+                            Invalidate();
+                            continue;
+                        }
+
+                        var length = range.Total;
+                        CheckSize(length);
+                        if (current.Total is { } known && known != length)
+                            throw NetworkError("Inconsistent legacy Content-Range total.");
+                        total = length;
+
+                        if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
+                        {
+                            if (length != position)
+                                throw NetworkError("Invalid unsatisfied legacy byte range.");
+                            break;
+                        }
+
+                        if (range.First != position || range.Last is not long to ||
+                            headers.ContentLength is long count && count != to - position + 1)
+                            throw NetworkError("Invalid legacy partial response interval.");
+
+                        end = to + 1;
+                        current = current with { Total = length };
+                        if (!dirty) directory.Delete(meta);
+                    }
+                    else
+                    {
+                        throw WorkshopException.FromHttpStatus(response.StatusCode, "Legacy UGC download", publishedFileId);
+                    }
+
+                    if (local.Length != position)
+                        throw new IOException("Legacy partial length changed before writing.");
+                    dirty = true;
+                    await using var remote = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                    int read;
+                    while ((read = await remote.ReadAsync(buffer, ct).ConfigureAwait(false)) != 0)
+                    {
+                        if (position > long.MaxValue - read || end.HasValue && read > end - position)
+                        {
+                            Invalidate();
+                            throw NetworkError("Legacy response exceeded its declared length.");
+                        }
+                        CheckSize(position + read);
+                        await local.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                        if (current != null) digest!.AppendData(buffer, 0, read);
+                        position += read;
+                        Report(total, complete: false);
+                    }
+                    if (end.HasValue && position != end)
+                        throw NetworkError("Legacy response was truncated.");
+                    if (total == null || position == total) break;
+                }
+
+                ct.ThrowIfCancellationRequested();
+                Invalidate();
+                directory.Publish(local, stage, fileName, position);
+                published = true;
+            }
+            catch
+            {
+                // Only interrupted, validator-backed transfers need a checkpoint. A torn write
+                // or an out-of-band edit cannot be reused with a different length or digest.
+                if (dirty && current != null && position > 0 && local.Length == position)
+                {
+                    var checkpoint = new PartialMetadata(MetadataVersion, publishedFileId, originalHash,
+                        current.EffectiveUrlSha256, current.Validator.ToString(), current.Total,
+                        position, Convert.ToHexString(digest!.GetCurrentHash()));
+                    directory.WriteCheckpoint(meta, checkpoint);
+                }
+                throw;
+            }
+            finally
+            {
+                if (!resume && !published)
+                {
+                    local.Dispose();
+                    directory.Delete(stage);
+                }
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return null;
+            throw new WorkshopException(WorkshopErrorKind.IoError, "Legacy download file operation failed.", ex,
+                publishedFileId: publishedFileId);
         }
+
+        Report(position, complete: true);
+        return (Path.Combine(destinationDirectory, fileName), position - reused, reused, timer.ElapsedMilliseconds);
     }
 
-    private static void TryWriteValidator(string metaPath, string validator)
+    private static string UrlDigest(Uri uri) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(uri.GetLeftPart(UriPartial.Query))));
+
+    private static bool IsAllowedScheme(Uri uri, bool allowHttpForTesting) =>
+        uri.Scheme == Uri.UriSchemeHttps || allowHttpForTesting && uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback;
+
+    private static async Task<(HttpResponseMessage Response, string EffectiveHash, bool Ranged)> SendWithSafeRedirectsAsync(
+        HttpClient client, Uri uri, long position, Representation? saved, bool allowHttpForTesting,
+        ulong publishedFileId, CancellationToken ct)
     {
-        try { File.WriteAllText(metaPath, validator); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        for (var hop = 0; hop <= MaxRedirects; hop++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            var hash = UrlDigest(uri);
+            if (saved != null && saved.EffectiveUrlSha256 == hash)
+            {
+                request.Headers.Range = new RangeHeaderValue(position, null);
+                request.Headers.IfRange = saved.Validator;
+            }
+            var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (response.RequestMessage?.RequestUri is { } actual && UrlDigest(actual) != hash)
+            {
+                response.Dispose();
+                throw new WorkshopException(WorkshopErrorKind.NetworkError, "Legacy downloads require manual redirects.",
+                    publishedFileId: publishedFileId);
+            }
+            if (response.StatusCode is not (HttpStatusCode.MovedPermanently or HttpStatusCode.Found or
+                HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect))
+                return (response, hash, request.Headers.Range != null);
+
+            var location = response.Headers.Location;
+            response.Dispose();
+            if (location == null || !Uri.TryCreate(uri, location, out var next) ||
+                !IsAllowedScheme(next, allowHttpForTesting) || uri.Scheme == Uri.UriSchemeHttps && next.Scheme != uri.Scheme)
+                throw new WorkshopException(WorkshopErrorKind.NetworkError, "Unsafe or missing legacy redirect target.",
+                    publishedFileId: publishedFileId);
+            uri = next;
+        }
+        throw new WorkshopException(WorkshopErrorKind.NetworkError, "Legacy download exceeded the redirect limit.",
+            publishedFileId: publishedFileId);
     }
 
-    private static void TryDelete(string path)
+    // RFC 9110 §14.4. The typed header parser tolerates whitespace inside the range.
+    private static ByteRange? ParseContentRange(ReadOnlySpan<char> raw, HttpStatusCode status)
     {
-        try { if (File.Exists(path)) File.Delete(path); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        static bool Number(ReadOnlySpan<char> digits, out long value) =>
+            long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out value) &&
+            !digits.ContainsAnyExceptInRange('0', '9');
+
+        if (raw.Length < 6 || !Ascii.EqualsIgnoreCase(raw[..6], "bytes ")) return null;
+        var spec = raw[6..];
+        var slash = spec.IndexOf('/');
+        if (slash < 0 || !Number(spec[(slash + 1)..], out var total)) return null;
+        var interval = spec[..slash];
+        if (status == HttpStatusCode.RequestedRangeNotSatisfiable)
+            return interval.SequenceEqual("*") ? new ByteRange(total) : null;
+
+        var dash = interval.IndexOf('-');
+        return dash > 0 && Number(interval[..dash], out var first) && Number(interval[(dash + 1)..], out var last)
+            && first <= last && last < total ? new ByteRange(total, first, last) : null;
     }
 
-    private static string SanitizeFileName(string? suggested, Uri uri, ulong publishedFileId)
+    private static string? SingleHeader(HttpHeaders headers, string name) =>
+        headers.NonValidated.TryGetValues(name, out var values) && values.Count == 1 ? values.First() : null;
+
+    private static RangeConditionHeaderValue? StrongTag(string? text)
+    {
+        if (!EntityTagHeaderValue.TryParse(text, out var tag) || tag.IsWeak || tag.Tag == "*") return null;
+        // If-Range must round-trip through SocketsHttpHandler's ASCII request headers.
+        foreach (var c in tag.Tag.AsSpan(1, tag.Tag.Length - 2))
+            if (c is < '!' or '"' or > '~') return null;
+        return new RangeConditionHeaderValue(tag);
+    }
+
+    private static RangeConditionHeaderValue? ExtractValidator(HttpResponseMessage response)
+    {
+        if (response.Headers.NonValidated.Contains("ETag"))
+            return StrongTag(SingleHeader(response.Headers, "ETag"));
+
+        return TryParseStrictHttpDate(SingleHeader(response.Content.Headers, "Last-Modified"), out var modified) &&
+               TryParseStrictHttpDate(SingleHeader(response.Headers, "Date"), out var date) &&
+               date - modified >= TimeSpan.FromSeconds(1)
+            ? new RangeConditionHeaderValue(modified) : null;
+    }
+
+    private static readonly (string Format, int? Length)[] HttpDateFormats =
+    [
+        ("ddd, dd MMM yyyy HH:mm:ss 'GMT'", 29),
+        ("dddd, dd-MMM-yy HH:mm:ss 'GMT'", null),
+        ("ddd MMM  d HH:mm:ss yyyy", 24),
+        ("ddd MMM dd HH:mm:ss yyyy", 24)
+    ];
+
+    internal static bool TryParseStrictHttpDate(string? value, out DateTimeOffset utcDate)
+    {
+        var raw = value?.Trim(' ', '\t');
+        foreach (var (format, length) in HttpDateFormats)
+        {
+            if (length != null && length != raw?.Length) continue;
+            if (DateTimeOffset.TryParseExact(raw, format, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out utcDate) &&
+                utcDate.ToString(format, CultureInfo.InvariantCulture) == raw)
+                return true;
+        }
+        utcDate = default;
+        return false;
+    }
+
+    private static async Task<Representation?> ReadCheckpointAsync(DownloadDirectory directory, string name, ulong id,
+        string originalHash, FileStream partial, IncrementalHash digest, byte[] buffer, ulong maxBytes, CancellationToken ct)
+    {
+        var size = partial.Length;
+        if (size <= 0 || (ulong)size > maxBytes || !directory.CheckFile(name)) return null;
+
+        PartialMetadata? meta;
+        using (var file = directory.OpenFile(name, FileMode.Open))
+        {
+            if (file.Length is <= 0 or > MaxMetadataBytes) return null;
+            var json = new byte[file.Length];
+            file.ReadExactly(json);
+            try { meta = JsonSerializer.Deserialize<PartialMetadata>(json, MetadataJson); }
+            catch (JsonException) { return null; }
+        }
+
+        if (meta == null || meta.Version != MetadataVersion || meta.PublishedFileId != id ||
+            meta.OriginalUrlSha256 != originalHash || meta.EffectiveUrlSha256.Length != 64 ||
+            !meta.EffectiveUrlSha256.All(Uri.IsHexDigit) || size != meta.PartialLength ||
+            meta.ExpectedTotalLength is long total && (size > total || (ulong)total > maxBytes))
+            return null;
+
+        var validator = StrongTag(meta.Validator);
+        if (validator == null && TryParseStrictHttpDate(meta.Validator, out var modified))
+            validator = new RangeConditionHeaderValue(modified);
+        if (validator == null) return null;
+
+        while (partial.Position < size)
+        {
+            var read = await partial.ReadAsync(buffer, ct).ConfigureAwait(false);
+            if (read == 0) return null;
+            digest.AppendData(buffer, 0, read);
+        }
+        return partial.Position == size && Convert.ToHexString(digest.GetCurrentHash()) == meta.PartialSha256
+            ? new Representation(meta.EffectiveUrlSha256, validator, meta.ExpectedTotalLength) : null;
+    }
+
+    private static string ResolveFileName(string? suggested, Uri uri, ulong publishedFileId)
     {
         var candidate = suggested;
         if (!string.IsNullOrWhiteSpace(candidate))
@@ -336,9 +409,321 @@ public static class LegacyDownloader
                 candidate = Uri.UnescapeDataString(segment);
         }
 
-        if (string.IsNullOrWhiteSpace(candidate))
-            return $"item-{publishedFileId}.bin";
+        var fallback = $"item-{publishedFileId}.bin";
+        var name = OutputNaming.SanitizeSegment(candidate, fallback, maxLength: 100);
+        // Only the comparison key is compatibility folded. Preserve the output spelling.
+        string key;
+        try { key = UnicodeCaseFolding.Fold(name, NormalizationForm.FormKD); }
+        catch (ArgumentException) { return fallback; } // Invalid UTF-16, including a split surrogate at the limit.
+        return key == WorkshopMetadataSidecarStore.FileName || key.StartsWith(".wv-", StringComparison.Ordinal)
+            ? fallback : name;
+    }
 
-        return OutputNaming.SanitizeSegment(candidate, fallback: $"item-{publishedFileId}.bin", maxLength: 100);
+    // Keep the directory and staging file open for the entire attempt. On Windows pin
+    // each ancestor against rename. On Unix resolve one component at a time with openat.
+    private sealed class DownloadDirectory(string path) : IDisposable
+    {
+        private readonly List<SafeFileHandle> _parents = [];
+        private SafeFileHandle Parent => _parents[^1];
+        private string Full(string leaf) => Path.Combine(path, leaf);
+
+        public static DownloadDirectory Open(string destination)
+        {
+            if (string.IsNullOrWhiteSpace(destination)) throw new IOException("Missing download directory.");
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
+            if (OperatingSystem.IsMacOS())
+            {
+                foreach (var alias in new[] { "/var", "/tmp", "/etc" })
+                {
+                    if ((full == alias || full.StartsWith(alias + "/", StringComparison.Ordinal)) &&
+                        new DirectoryInfo(alias).LinkTarget is { } target && (target == "private" + alias || target == "/private" + alias))
+                        full = "/private" + full;
+                }
+            }
+            var dir = new DownloadDirectory(full);
+            try
+            {
+                var root = Path.GetPathRoot(full)!;
+                var current = root;
+                dir._parents.Add(OperatingSystem.IsWindows()
+                    ? Windows.OpenDirectory(root)
+                    : Unix.OpenDirectory(null, root));
+
+                foreach (var part in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    current = Path.Combine(current, part);
+                    if (OperatingSystem.IsWindows())
+                    {
+                        if (!Directory.Exists(current)) Directory.CreateDirectory(current);
+                        dir._parents.Add(Windows.OpenDirectory(current));
+                    }
+                    else
+                    {
+                        dir._parents.Add(Unix.OpenDirectory(dir.Parent, part));
+                    }
+                }
+                return dir;
+            }
+            catch
+            {
+                dir.Dispose();
+                throw;
+            }
+        }
+
+        public void Dispose()
+        {
+            for (var i = _parents.Count - 1; i >= 0; i--) _parents[i].Dispose();
+        }
+
+        public bool CheckFile(string leaf)
+        {
+            try
+            {
+                if ((File.GetAttributes(Full(leaf)) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                    throw new IOException("Refusing a directory or link at a legacy download file path.");
+                return true;
+            }
+            catch (FileNotFoundException) { return false; }
+        }
+
+        public FileStream OpenFile(string leaf, FileMode mode, bool publishable = false)
+        {
+            var handle = OperatingSystem.IsWindows()
+                ? Windows.OpenFile(Full(leaf), mode, publishable)
+                : Unix.OpenFile(Parent, leaf, mode);
+            try
+            {
+                if ((File.GetAttributes(handle) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                    throw new IOException("Invalid legacy download file handle.");
+                var stream = new FileStream(handle, mode == FileMode.Open ? FileAccess.Read : FileAccess.ReadWrite, 1);
+                if (!stream.CanSeek)
+                {
+                    stream.Dispose();
+                    throw new IOException("Legacy download files must be seekable.");
+                }
+                return stream;
+            }
+            catch
+            {
+                handle.Dispose();
+                throw;
+            }
+        }
+
+        // Never unlink the lock: a waiter must not acquire a retired inode. Allow a
+        // short grace period for Windows delete-pending and bound sharing waits too.
+        public async Task<FileStream> LockAsync(string leaf, Func<FileStream>? openLock, CancellationToken ct)
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                ct.ThrowIfCancellationRequested();
+                try { return openLock == null ? OpenFile(leaf, FileMode.OpenOrCreate) : openLock(); }
+                catch (IOException ex) when (ex.HResult == SharingViolation && attempt < 100 ||
+                                             ex.HResult == Windows.AccessDenied && attempt < 3)
+                {
+                    await Task.Delay(50, ct).ConfigureAwait(false);
+                }
+            }
+        }
+
+        public void Delete(string leaf)
+        {
+            if (!CheckFile(leaf)) return;
+            if (OperatingSystem.IsWindows()) File.Delete(Full(leaf));
+            else
+            {
+                // An exclusive flock also catches cooperating readers on filesystems
+                // where an open descriptor alone would not prevent unlink.
+                using var held = OpenFile(leaf, FileMode.Open);
+                Unix.VerifyBinding(held.SafeFileHandle, Full(leaf));
+                if (Unix.UnlinkAt(Parent, leaf, 0) != 0) throw NativeError();
+            }
+            if (CheckFile(leaf)) throw new IOException("Legacy download file could not be removed.");
+        }
+
+        public void WriteCheckpoint(string leaf, PartialMetadata checkpoint)
+        {
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(checkpoint, MetadataJson);
+            if (bytes.Length > MaxMetadataBytes) return;
+            try
+            {
+                using var stream = OpenFile(leaf, FileMode.CreateNew);
+                stream.Write(bytes);
+                stream.Flush();
+            }
+            catch
+            {
+                Delete(leaf);
+                throw;
+            }
+        }
+
+        public void Publish(FileStream stream, string stage, string destination, long expectedLength)
+        {
+            stream.Flush();
+            CheckFile(destination);
+            if (!OperatingSystem.IsWindows())
+            {
+                if (!CheckFile(stage)) throw new IOException("Missing legacy staging file.");
+                Unix.VerifyBinding(stream.SafeFileHandle, Full(stage));
+            }
+            if (stream.Length != expectedLength) throw new IOException("Legacy file length changed before publication.");
+            if (OperatingSystem.IsWindows()) Windows.Rename(stream.SafeFileHandle, Full(destination));
+            else if (Unix.RenameAt(Parent, stage, Parent, destination) != 0) throw NativeError();
+        }
+    }
+
+    private static IOException NativeError() =>
+        new($"Legacy download file operation failed (OS error {Marshal.GetLastPInvokeError()}).");
+
+    private const int SharingViolation = unchecked((int)0x80070020);
+
+    private static class Windows
+    {
+        public const int AccessDenied = unchecked((int)0x80070005);
+        private const int OpenReparsePoint = 0x00200000;
+        private const int BackupSemantics = 0x02000000;
+        private const uint GenericRead = 0x80000000, GenericWrite = 0x40000000, Delete = 0x10000;
+
+        public static SafeFileHandle OpenDirectory(string path)
+        {
+            // Attribute-only opens do not enforce the deny-delete share mode against renames.
+            const uint listAndReadAttributes = 0x81; // FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES
+            var handle = Open(path, listAndReadAttributes, FileShare.ReadWrite, FileMode.Open, BackupSemantics);
+            try
+            {
+                if ((File.GetAttributes(handle) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                    throw new IOException("Refusing a reparse point or non-directory in the download path.");
+                return handle;
+            }
+            catch
+            {
+                handle.Dispose();
+                throw;
+            }
+        }
+
+        public static SafeFileHandle OpenFile(string path, FileMode mode, bool publishable) =>
+            mode == FileMode.Open
+                ? Open(path, GenericRead, FileShare.Read, mode)
+                : Open(path, GenericRead | GenericWrite | (publishable ? Delete : 0), FileShare.None, mode);
+
+        private static SafeFileHandle Open(string path, uint access, FileShare share, FileMode mode, int flags = 0)
+        {
+            var handle = CreateFileW(path, access, share, 0, mode, OpenReparsePoint | flags, 0);
+            if (!handle.IsInvalid) return handle;
+            var error = Marshal.GetLastPInvokeError();
+            handle.Dispose();
+            throw new IOException($"Cannot open legacy download path (Win32 error {error}).", unchecked((int)0x80070000) | error);
+        }
+
+        public static void Rename(SafeFileHandle handle, string destination)
+        {
+            // FILE_RENAME_INFO: replace flag, aligned null root HANDLE, byte count, UTF-16 name.
+            const int FileRenameInfo = 3;
+            var lengthOffset = IntPtr.Size * 2;
+            var nameOffset = lengthOffset + sizeof(int);
+            var info = new byte[nameOffset + Encoding.Unicode.GetByteCount(destination) + sizeof(char)];
+            info[0] = 1;
+            var length = Encoding.Unicode.GetBytes(destination, info.AsSpan(nameOffset));
+            BitConverter.TryWriteBytes(info.AsSpan(lengthOffset), length);
+            if (!SetFileInformationByHandle(handle, FileRenameInfo, info, info.Length)) throw NativeError();
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share,
+            nint security, FileMode creation, int flags, nint template);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int type, byte[] info, int length);
+    }
+
+    private static class Unix
+    {
+        private static bool Mac => OperatingSystem.IsMacOS();
+        private static bool ArmFlags => RuntimeInformation.ProcessArchitecture is Architecture.Arm or Architecture.Arm64 or Architecture.Ppc64le;
+        // O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW, plus O_LARGEFILE for 32-bit ARM.
+        private static int Flags => Mac ? 0x1000000 | 4 | 0x100 :
+            0x80000 | 0x800 | (ArmFlags ? 0x8000 : 0x20000) | (Environment.Is64BitProcess ? 0 : 0x20000);
+
+        public static SafeFileHandle OpenDirectory(SafeFileHandle? parent, string part)
+        {
+            var flags = Flags | (Mac ? 0x100000 : ArmFlags ? 0x4000 : 0x10000); // O_DIRECTORY
+            var fd = OpenAt(parent, part, flags, 0);
+            if (fd < 0 && Marshal.GetLastPInvokeError() == 2 && parent != null)
+            {
+                if (MkdirAt(parent, part, 0x1ff) != 0 && Marshal.GetLastPInvokeError() != 17) throw NativeError();
+                fd = OpenAt(parent, part, flags, 0);
+            }
+            if (fd < 0) throw NativeError();
+            return new SafeFileHandle(fd, ownsHandle: true);
+        }
+
+        public static SafeFileHandle OpenFile(SafeFileHandle parent, string leaf, FileMode mode)
+        {
+            var flags = Flags;
+            if (mode != FileMode.Open) flags |= 2 | (Mac ? 0x200 : 0x40); // O_RDWR | O_CREAT
+            if (mode == FileMode.CreateNew) flags |= Mac ? 0x800 : 0x80; // O_EXCL
+            var fd = OpenAt(parent, leaf, flags, 0x180); // 0600
+            if (fd < 0) throw NativeError();
+            var handle = new SafeFileHandle(fd, ownsHandle: true);
+            if (Flock(handle, 2 | 4) == 0) return handle; // LOCK_EX | LOCK_NB
+            var error = Marshal.GetLastPInvokeError();
+            handle.Dispose();
+            if (error == (Mac ? 35 : 11)) throw new IOException("Legacy file is busy.", SharingViolation);
+            throw new IOException($"Cannot lock legacy file (errno {error}).");
+        }
+
+        // A descriptor-relative rename still names its source. Detect a moved/replaced
+        // stage before renameat. The final check and rename are not a single Unix syscall.
+        public static void VerifyBinding(SafeFileHandle handle, string expected)
+        {
+            var fd = handle.DangerousGetHandle();
+            string? actual;
+            if (Mac)
+            {
+                var path = new byte[1024];
+                const int GetPath = 50; // F_GETPATH
+                var rc = RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+                    ? FcntlArm64(fd, GetPath, 0, 0, 0, 0, 0, 0, path) : Fcntl(fd, GetPath, path);
+                if (rc != 0) throw NativeError();
+                var length = Array.IndexOf(path, (byte)0);
+                if (length < 1) throw new IOException("Could not resolve the legacy download handle.");
+                actual = Encoding.UTF8.GetString(path, 0, length).Normalize();
+                expected = expected.Normalize();
+            }
+            else actual = new FileInfo($"/proc/self/fd/{fd}").LinkTarget;
+            GC.KeepAlive(handle);
+            if (!string.Equals(expected, actual, StringComparison.Ordinal))
+                throw new IOException("Legacy download file was moved or replaced.");
+        }
+
+        private static int OpenAt(SafeFileHandle? parent, string name, int flags, int mode)
+        {
+            var fd = parent?.DangerousGetHandle() ?? -1; // absolute root ignores dirfd
+            var result = Mac && RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+                ? OpenAtArm64(fd, name, flags, 0, 0, 0, 0, 0, mode) : OpenAtNative(fd, name, flags, mode);
+            GC.KeepAlive(parent);
+            return result;
+        }
+
+        // Darwin arm64 puts variadic arguments on the stack after the eight argument registers.
+        [DllImport("libc", EntryPoint = "openat", SetLastError = true)]
+        private static extern int OpenAtArm64(nint parent, string name, int flags, nint a, nint b, nint c, nint d, nint e, int mode);
+        [DllImport("libc", EntryPoint = "openat", SetLastError = true)]
+        private static extern int OpenAtNative(nint parent, string name, int flags, int mode);
+        [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+        private static extern int FcntlArm64(nint fd, int command, nint a, nint b, nint c, nint d, nint e, nint f, [Out] byte[] path);
+        [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+        private static extern int Fcntl(nint fd, int command, [Out] byte[] path);
+        [DllImport("libc", EntryPoint = "mkdirat", SetLastError = true)]
+        private static extern int MkdirAt(SafeFileHandle parent, string name, int mode);
+        [DllImport("libc", EntryPoint = "flock", SetLastError = true)]
+        private static extern int Flock(SafeFileHandle handle, int operation);
+        [DllImport("libc", EntryPoint = "unlinkat", SetLastError = true)]
+        public static extern int UnlinkAt(SafeFileHandle parent, string name, int flags);
+        [DllImport("libc", EntryPoint = "renameat", SetLastError = true)]
+        public static extern int RenameAt(SafeFileHandle source, string name, SafeFileHandle target, string destination);
     }
 }

@@ -40,7 +40,8 @@ public sealed record WorkshopItemDetails(
     {
         if (handle is 0 or ulong.MaxValue || string.IsNullOrWhiteSpace(FileUrl))
             return false;
-        if (!Uri.TryCreate(FileUrl, UriKind.Absolute, out var uri))
+        if (!Uri.TryCreate(FileUrl, UriKind.Absolute, out var uri) ||
+            !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
             return false;
 
         var expected = handle.ToString(System.Globalization.CultureInfo.InvariantCulture);
