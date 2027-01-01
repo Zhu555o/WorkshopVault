@@ -6,6 +6,6 @@
     <NuGetAudit>true</NuGetAudit>
     <Authors>WorkshopVault Contributors</Authors>
     <Copyright>Copyright (c) 2026 Zhu555o (includes portions Copyright (c) 2026 Touman Lin)</Copyright>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
   </PropertyGroup>
 </Project>

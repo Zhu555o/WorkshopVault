@@ -34,7 +34,7 @@
 
 ## 下载使用
 
-前往 [**GitHub Releases**](https://github.com/Zhu555o/WorkshopVault/releases) 下载单文件自包含可执行程序 `WorkshopVault.exe` 及其校验文件 `WorkshopVault.exe.sha256`。
+前往 [**GitHub Releases**](https://github.com/Zhu555o/WorkshopVault/releases) 下载 Windows 单文件自包含可执行程序（`WorkshopVault.exe` 及 `.sha256`），以及跨平台框架依赖 CLI 压缩包（`workshopvault-cli-linux-x64.tar.gz`、`workshopvault-cli-osx-arm64.tar.gz` 及 `.sha256`，需安装 .NET 10 运行时）。
 
 ## 桌面端 GUI
 

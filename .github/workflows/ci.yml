@@ -216,11 +216,15 @@ jobs:
           retention-days: 30
 
   build-and-test-cli:
-    name: Build, Test & Smoke-Test CLI (${{ matrix.os }})
+    name: Build, Test & Publish CLI (${{ matrix.rid }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            rid: linux-x64
+          - os: macos-latest
+            rid: osx-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     permissions:
@@ -358,6 +362,61 @@ jobs:
           print(f"status --json OK: dataDirectory={actual_dir}, credentialBackend={actual_backend}")
           PY
 
+      - name: Publish, package and checksum cross-platform CLI
+        env:
+          CLI_RID: ${{ matrix.rid }}
+        run: |
+          set -euo pipefail
+          rm -rf dist-cli dist
+          mkdir -p dist
+
+          dotnet publish src/WorkshopVault.Cli/WorkshopVault.Cli.csproj \
+            -c Release \
+            -r "${CLI_RID}" \
+            --no-self-contained \
+            -p:DebugType=none \
+            -p:DebugSymbols=false \
+            -o dist-cli
+
+          if find dist-cli -type f -name '*.pdb' | grep -q .; then
+            echo "::error::Unexpected .pdb file(s) found in dist-cli/:"
+            find dist-cli -type f -name '*.pdb' >&2
+            exit 1
+          fi
+
+          test -x dist-cli/WorkshopVault.Cli
+          project_version="$(python3 -c 'import sys, xml.etree.ElementTree as ET; r = ET.parse("Directory.Build.props").getroot(); v = [e.text.strip() for e in r.findall("./PropertyGroup/Version") if e.text and e.text.strip()]; sys.exit(f"Expected 1 <Version>, found {len(v)}") if len(v) != 1 else print(v[0])')"
+          expected_version="WorkshopVault ${project_version}"
+          pub_out="$(./dist-cli/WorkshopVault.Cli --version)"
+          if [[ "${pub_out}" != "${expected_version}" ]]; then
+            echo "::error::Published CLI --version returned '${pub_out}', expected '${expected_version}'."
+            exit 1
+          fi
+
+          archive_name="workshopvault-cli-${CLI_RID}.tar.gz"
+          tar -czf "dist/${archive_name}" -C dist-cli .
+          python3 - "dist/${archive_name}" "${archive_name}" <<'PY'
+          import hashlib, pathlib, sys
+
+          archive_path = pathlib.Path(sys.argv[1])
+          archive_name = sys.argv[2]
+          digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+          checksum_path = archive_path.with_name(archive_name + ".sha256")
+          checksum_path.write_text(f"{digest}  {archive_name}\n", encoding="utf-8", newline="\n")
+          print(f"{archive_name}: {archive_path.stat().st_size} bytes")
+          print(f"SHA-256: {digest}")
+          PY
+
+      - name: Upload cross-platform CLI artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: workshopvault-cli-${{ matrix.rid }}
+          path: |
+            dist/workshopvault-cli-${{ matrix.rid }}.tar.gz
+            dist/workshopvault-cli-${{ matrix.rid }}.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
+
   release:
     name: Create GitHub Release
     needs:
@@ -399,13 +458,34 @@ jobs:
           name: workshopvault-win-x64
           path: dist
 
-      - name: Verify downloaded artifacts and SHA-256 checksum
+      - name: Download Linux x64 CLI artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: workshopvault-cli-linux-x64
+          path: dist
+
+      - name: Download macOS arm64 CLI artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: workshopvault-cli-osx-arm64
+          path: dist
+
+      - name: Verify downloaded artifacts and SHA-256 checksums
         run: |
           set -euo pipefail
           cd dist
-          test -f WorkshopVault.exe
-          test -f WorkshopVault.exe.sha256
+          for f in \
+            WorkshopVault.exe \
+            WorkshopVault.exe.sha256 \
+            workshopvault-cli-linux-x64.tar.gz \
+            workshopvault-cli-linux-x64.tar.gz.sha256 \
+            workshopvault-cli-osx-arm64.tar.gz \
+            workshopvault-cli-osx-arm64.tar.gz.sha256; do
+            test -f "${f}"
+          done
           sha256sum -c WorkshopVault.exe.sha256
+          sha256sum -c workshopvault-cli-linux-x64.tar.gz.sha256
+          sha256sum -c workshopvault-cli-osx-arm64.tar.gz.sha256
 
       - name: Publish GitHub Release and upload assets
         env:
@@ -414,7 +494,14 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          assets=("dist/WorkshopVault.exe" "dist/WorkshopVault.exe.sha256")
+          assets=(
+            "dist/WorkshopVault.exe"
+            "dist/WorkshopVault.exe.sha256"
+            "dist/workshopvault-cli-linux-x64.tar.gz"
+            "dist/workshopvault-cli-linux-x64.tar.gz.sha256"
+            "dist/workshopvault-cli-osx-arm64.tar.gz"
+            "dist/workshopvault-cli-osx-arm64.tar.gz.sha256"
+          )
           prerelease_flag=()
           if [[ "${RELEASE_TAG}" == *-* ]]; then
             prerelease_flag=(--prerelease)

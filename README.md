@@ -34,7 +34,7 @@ A standalone Windows Steam Workshop historical version browser, manifest diff vi
 
 ## Download
 
-Grab the latest self-contained single-file `win-x64` binary from [**GitHub Releases**](https://github.com/Zhu555o/WorkshopVault/releases) (`WorkshopVault.exe` + `WorkshopVault.exe.sha256`).
+Grab the latest Windows single-file self-contained `win-x64` binary (`WorkshopVault.exe` + `.sha256`) and cross-platform framework-dependent CLI archives (`workshopvault-cli-linux-x64.tar.gz`, `workshopvault-cli-osx-arm64.tar.gz` + `.sha256`, requiring the .NET 10 runtime) from [**GitHub Releases**](https://github.com/Zhu555o/WorkshopVault/releases).
 
 ## Desktop GUI
 

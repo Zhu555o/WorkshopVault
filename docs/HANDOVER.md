@@ -1,6 +1,6 @@
 # WorkshopVault 工程交接文档（Engineering Handover）
 
-> **最后更新**：2027-01-02 | **仓库**：https://github.com/Zhu555o/WorkshopVault | **已发布版本**：`v0.1.0`（2027-01-02 已完成全部 Round 5 与 Review Rounds 1–4 加固修复并归档最终审计台账 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)，准备提交并推送 `main`） | **分支**：`main`
+> **最后更新**：2027-01-02 | **仓库**：https://github.com/Zhu555o/WorkshopVault | **目标版本**：`v0.1.1`（`Directory.Build.props` 已升级至 `0.1.1`，自动 Release 同步上传 Windows `win-x64` 单文件 exe 以及 Linux `linux-x64` / macOS `osx-arm64` CLI 压缩包；历史审计台账见 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)） | **分支**：`main`
 >
 > **AI 创作说明**：本项目主体代码、Material Design 3 WPF 界面、测试与文档由 **Antigravity（Google DeepMind AI 助手 / Gemini 多智能体 Swarm）** 与 **Codex（OpenAI Codex / GPT-6.3-Astra）** 在 **Zhu555o** 指导下协作完成，并经过多轮独立只读代码审查与视觉渲染核验。交接时请重点关注下文的并发不变量、[`docs/AUDIT_LOG.md`](./AUDIT_LOG.md) 中的 5 项遗留记录与待实网验证清单。
 
@@ -421,7 +421,7 @@ git status --short
   - `.github/workflows/ci.yml` 的 `build-and-test-cli` 跑在 `macos-latest`（GitHub Actions 默认 **Apple Silicon ARM64**），产出框架依赖的 `WorkshopVault.Cli.dll`，在 Intel Mac 与 Apple Silicon Mac 上安装对应架构的 .NET 10 Runtime 均可原生运行；
   - 文档默认发布目标为 `-r osx-arm64`（苹果芯片）；若需为 Intel Mac 打包原生 apphost/自包含产物，改为 `-r osx-x64` 即可，无需改动业务代码；
   - `src/WorkshopVault.Core/Engine/LegacyDownloader.cs` 已同时实现 Darwin ARM64 可变参 ABI（`OpenAtArm64` / `FcntlArm64`）与 Intel x64（`OpenAtNative` / `Fcntl`）两套分派。
-- **待补齐项**：当前 Release 工作流仅上传了 `win-x64`（`WorkshopVault.exe`），后续可在 `.github/workflows/ci.yml` 中同步打包并上传 `osx-arm64`、`osx-x64`、`linux-x64`、`linux-arm64` CLI 产物及对应 SHA-256。
+- **待补齐项**：自动 Release 现已同步打包并上传 Windows `win-x64`、Linux `linux-x64` 与 macOS `osx-arm64` 产物及 `.sha256`；后续可按需继续补齐 `osx-x64`、`linux-arm64` 与 `win-arm64` 资产。
 
 ### 8.2 ARM64 全平台扩展计划
 | 目标 RID | 现状与底层前提 | 后续实施步骤 |
