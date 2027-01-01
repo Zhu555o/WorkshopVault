@@ -1,6 +1,6 @@
 # WorkshopVault
 
-[English](README.md) | [简体中文](README.zh-CN.md) | [工程交接文档 (`docs/HANDOVER.md`)](docs/HANDOVER.md) | [审计与修复台账 (`docs/AUDIT_LOG.md`)](docs/AUDIT_LOG.md)
+[English](README.md) | [简体中文](README.zh-CN.md) | [工程交接文档 (`docs/HANDOVER.md`)](docs/HANDOVER.md) | [未修复遗留问题 (`docs/KNOWN_ISSUES.md`)](docs/KNOWN_ISSUES.md) | [已修复审计台账 (`docs/AUDIT_LOG.md`)](docs/AUDIT_LOG.md)
 
 面向 Windows 的独立 Steam 创意工坊历史版本浏览、差异对比与高速下载工具。基于 `.NET 10` 单文件双模式可执行程序（`WorkshopVault.exe`），同时提供纯 WPF **Material Design 3** 深色 Tonal 桌面界面与可脚本化 CLI；核心引擎抽离并通用化自 RimArcho Steam Connector（RSC）。
 
@@ -9,7 +9,7 @@
 >
 > 本项目的大部分代码与文档（包括通用化 SteamKit2 引擎重构、鉴权与会话状态机、纯 WPF Material Design 3 桌面界面、CLI、自动化测试套件及文档）由人工智能助手 **Antigravity**（Google DeepMind / Gemini 多智能体协作）与 **Codex**（OpenAI Codex / GPT-6.3-Astra）在人类指导下编写与多轮独立审查完成。
 >
-> - [Round 5](docs/HANDOVER.md#72-round-5) 的 7 项修复（R5-H01 至 R5-L03）及[独立审查第 1 轮](docs/HANDOVER.md#73-review-round-1)、[第 2 轮](docs/HANDOVER.md#74-review-round-2)、[第 3 轮](docs/HANDOVER.md#75-review-round-3)、[第 4 轮](docs/HANDOVER.md#76-review-round-4)检出的全部确认问题均已修复。2027-01-02 本地门禁全部通过；最终只读审查（`r5-review-07`）新记录的 5 项遗留边界问题已归档至 [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md)。
+> - [Round 5](docs/HANDOVER.md#72-round-5) 的 7 项修复（R5-H01 至 R5-L03）及[独立审查第 1 轮](docs/HANDOVER.md#73-review-round-1)、[第 2 轮](docs/HANDOVER.md#74-review-round-2)、[第 3 轮](docs/HANDOVER.md#75-review-round-3)、[第 4 轮](docs/HANDOVER.md#76-review-round-4)检出的全部确认问题均已修复（归档于 [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md)）。2027-01-02 本地门禁全部通过；最终只读审查（`r5-review-07`）新记录的 5 项未修复遗留边界问题已独立追踪于 [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)。
 > - Windows Release 离线测试 **446/446** 通过（Core 362 + App 77 + CLI 7）。Ubuntu 24.04 WSL 使用 Linux .NET 10.0.16 复测 Release 程序集，Core **362/362** 通过。平台专属检查按操作系统执行。此前桌面界面已通过合成数据实拍视觉核验，且已完成真实 Steam 创意工坊的**匿名态实网端到端验证**（覆盖 Harmony 历史/搜索/对比/增量复用下载/校验、100+ 项大型合集、批量并发下载及旧版 `file_url` UGC 下载）。
 > - **登录态端到端验证（真实 Steam 账号、Steam Guard、DPAPI 持久化及私有/好友可见物品）、原生 APFS 与 Linux/macOS 密钥守护进程实机验证仍需使用真实账号与主机人工执行。**
 > - 使用前请自行审阅源码、核对 Release 的 SHA-256 校验值，并自行评估 Steam 账号凭据与下载产物的安全风险。

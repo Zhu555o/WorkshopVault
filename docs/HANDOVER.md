@@ -2,7 +2,7 @@
 
 > **最后更新**：2027-01-02 | **仓库**：https://github.com/Zhu555o/WorkshopVault | **目标版本**：`v0.1.1`（`Directory.Build.props` 已升级至 `0.1.1`，自动 Release 同步上传 Windows `win-x64` 单文件 exe 以及 Linux `linux-x64` / macOS `osx-arm64` CLI 压缩包；历史审计台账见 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)） | **分支**：`main`
 >
-> **AI 创作说明**：本项目主体代码、Material Design 3 WPF 界面、测试与文档由 **Antigravity（Google DeepMind AI 助手 / Gemini 多智能体 Swarm）** 与 **Codex（OpenAI Codex / GPT-6.3-Astra）** 在 **Zhu555o** 指导下协作完成，并经过多轮独立只读代码审查与视觉渲染核验。交接时请重点关注下文的并发不变量、[`docs/AUDIT_LOG.md`](./AUDIT_LOG.md) 中的 5 项遗留记录与待实网验证清单。
+> **AI 创作说明**：本项目主体代码、Material Design 3 WPF 界面、测试与文档由 **Antigravity（Google DeepMind AI 助手 / Gemini 多智能体 Swarm）** 与 **Codex（OpenAI Codex / GPT-6.3-Astra）** 在 **Zhu555o** 指导下协作完成，并经过多轮独立只读代码审查与视觉渲染核验。交接时请重点关注 [`docs/INVARIANTS.md`](./INVARIANTS.md) 中的并发不变量、[`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md) 中的 5 项未修复遗留问题与待实网验证清单。
 
 ---
 
@@ -24,13 +24,18 @@
 ```text
 WorkshopVault/
 ├── WorkshopVault.sln               # 解决方案（6 个项目：Core + App + Cli + 3 个测试项目）
-├── Directory.Build.props           # 版本号 (0.1.0)、版权、通用编译属性
+├── Directory.Build.props           # 版本号 (0.1.1)、版权、通用编译属性
+├── .gitattributes                  # 自动统一文本行尾与二进制标记
 ├── LICENSE                         # MITNC-1.1 (MIT + No Capture License)
-├── AGENTS.md                       # Shift Left 工程防错原则与核心工程红线
+├── AGENTS.md                       # 仓根项目路由地图、工作原则与高危红线
 ├── README.md / README.zh-CN.md     # 英文与简体中文说明
+├── scripts/
+│   └── verify.ps1                  # 一键验收脚本（清代理、零警告构建、测试、CLI 冒烟、YAML 校验、git diff）
 ├── docs/
+│   ├── INVARIANTS.md               # 模块级架构与实现不变量权威源
+│   ├── KNOWN_ISSUES.md             # 未修复遗留问题（R5F-H01～R5F-M02）与待实机验证项
 │   ├── HANDOVER.md                 # 本交接文档
-│   └── AUDIT_LOG.md                # 历次审计已解决问题台账与最终只读审查 5 项遗留记录
+│   └── AUDIT_LOG.md                # 历次审计中已解决问题的历史台账
 ├── .github/workflows/ci.yml        # CI/CD（Windows 构建测试发布 + Linux/macOS CLI 矩阵 + Tag Release）
 ├── notices/                        # 内置许可与上游声明（编译时自动嵌入 exe / Cli）
 │   ├── rimarcho-mit.txt            # 保留原 RimArcho MIT 声明 (Copyright (c) 2026 Touman Lin)
@@ -86,72 +91,16 @@ WorkshopVault/
 
 ---
 
-## 3. 关键架构与并发不变量（切勿回退！）
+## 3. 关键架构与并发不变量
 
-以下不变量均来自 10 轮独立审查（Core/App 4 轮 Helium XHigh + 2 轮 Neon XHigh；M3 UI 3 轮 Helium XHigh + 1 轮 Neon XHigh）所暴露的真实并发或边界问题，后续修改务必保留：
+为避免多份文档漂移，来自多轮独立审查的全部模块级技术不变量已统一收口至 [`docs/INVARIANTS.md`](./INVARIANTS.md)，按以下四个子系统组织：
 
-### Core 引擎不变量
-1. **同物品并发下载 `.partial` 独占锁（`Engine/PartialStore.cs`）**：
-   - 每个进行中的 `.wv-<id>-<guid>.partial` 目录必须持有兄弟 `.lock`（Windows 上 `FileShare.None` + `DeleteOnClose`），复用或清理旧 `.partial` 时必须跳过带锁目录，防止并发下载同一 Mod 的两个历史版本互相删除在途文件。
-2. **会话状态机与防静默降级（`WorkshopVaultClient.cs`）**：
-   - 使用显式 `ConnectionPhase`（`Disconnected` → `Connecting` → `ConnectedAwaitingAuth` → `LoggingOn` → `LoggedOn`）、`_sessionGeneration` 与 `LogOnAttempt` 隔离过期回调。每次 CM 建连独占 `SteamClient`、`CallbackManager` 和回调泵，四种会话回调均须在锁内核对订阅时绑定的连接代次。
-   - `HandleLoggedOn` 在 `EResult.OK` 时必须先清 `_logOnAttempt = null`，`ConnectAndLoginLockedAsync` 在提交 `_phase = LoggedOn` / `_activeSession` 前后必须核验 `_isConnected && _phase == LoggingOn && _sessionGeneration == expectedGeneration`。
-   - `HandleLoggedOn` 与 `HandleLoggedOff` 必须先完成在途登录通知，再把失效凭据的匹配删除交给后台线程，禁止在回调泵上同步等待系统密钥环。准备登录、`LogOn` 或延迟保存失败都要断开并重置状态，收到 OK 后须在锁内保留本代次的登录确认及保存凭据，直至提交或回滚。即使等待已超时，回滚也要对已确认的登录尝试 `LogOff`。`DisposeAsync` 最多等待凭据清理 1.5 秒。
-   - 登录态掉线/被踢（`LoggedOffCallback`）后置 `_authenticatedSessionLost`，`EnsureLoggedInAsync` 只允许用匹配的保存凭据重登或抛 `RequiresLogin`，**绝不静默降级为匿名**。
-   - 在途请求由 `SessionLease` 引用计数保活。`SessionHandle` 绑定连接代次、SteamClient、Cell ID、Depot 查询缓存、CDN 客户端和匿名缓存。清单请求码、密钥、按需令牌和下载均使用绑定的连接。发起请求前核验会话仍有效，已发出的请求仍归原连接所有。
-3. **`PublicCache` 跨下载取消隔离（`Engine/PublicCache.cs`）**：
-   - `PublicCache` 仅在匿名模式启用（登录态禁用）。
-   - 单飞共享 chunk 时，owner 取消或抛错不得传染搭便车的 waiter：waiter `await flight.Value.WaitAsync(ct)`，捕获异常且 `!ct.IsCancellationRequested` 时，**必须先在 `lock (_pending)` 下用 `ReferenceEquals` 驱逐已死的 `flight` (`RemoveFlight`)** 再回退重试一次（避免与 owner `finally` 竞态重新搭到死 flight）。
-   - `WorkshopVaultClient.ExecuteDepotJobsAsync`、`MainViewModel.RunDownloadTaskAsync`、`CliRunner.RunAsync` 在跨下载取消隔离边界将 `OperationCanceledException` 认定为本次取消时必须带 `when (ct.IsCancellationRequested)` 守卫。超时转换与后台故障观测保留各自的处理条件。
-4. **缓存与 Token 失败驱逐（`WorkshopVaultClient.cs`、`Engine/CdnPool.cs`）**：
-   - `GetOrFetchCachedAsync` 与 `ServerAccess` 必须传递每次请求的 `CancellationToken`（绝不在构造期捕获首个调用方 `ct`），并在同步/异步异常或取消时移除失败 `Lazy`。
-5. **批量严格钉死预取（`WorkshopVaultClient.cs`）**：
-   - `CreateIndexedLookahead` 必须按任务索引 `pos` 而非 `PublishedFileId` 建键，确保 `[A@m1, B, A@m2]` 不串版本。
-6. **非 OK `PublishedFileDetails.ResultCode` 校验**：
-   - Steam 对不存在/无权限物品会返回 `result = 9 (FileNotFound)` / `15 (AccessDenied)` 的空白对象。`GetCollectionDetailsAsync` 必须先 `EnsureItemAccessible(details)` 再检查 `!IsCollection`，并过滤非 OK 子项；`CliRunner.RunDetailsAsync` 返回对应退出码 `4`/`3`；`MainViewModel.QueryAsync` 校验 `ResultCode == 1` 后再更新 `CurrentItem`。
-7. **`LegacyDownloader` 安全边界与 `IsLegacyUgc` `/ugc/{handle}/` 精确匹配**：
-   - `_legacyHttp` 禁用自动重定向，最多手动跟随 5 跳，拒绝 `https → http`。断点记录 v3 保存物品 ID、规范化原始 URL 与最终 URL 各自的 SHA-256（含查询参数、去掉片段）、已知总长、已写长度、部分内容 SHA-256 和单个校验器。缺少有效记录时从头下载。只向匹配的最终 URL 发送 `Range` 与 `If-Range`，新目标只能用 `200 OK` 从零开始。响应和已保存断点共用强 ETag 校验，引号内仅允许 `0x21..0x7E` 且排除双引号。弱、非 ASCII 或无效 ETag 均禁用续传。仅在无 ETag 时按原始 HTTP-date 语法验证两个日期，要求 `Date - Last-Modified >= 1s`。
-   - 全量替换先核验大小限制。写入或截断前先删除旧元数据，只有确认不存在才可继续。超限、无可用校验器或侧车写入失败同样须失效，删除失败立即退出。可捕获的中断在已有可信字节时写入断点，重试时重算内容摘要。进程被强制终止可能缺少有效断点，此时安全重下。
-   - `206`、`416` 只接受唯一原始 `Content-Range`，单位 `bytes` 按 ASCII 忽略大小写，后跟一个空格，数值仅允许十进制 ASCII 数字。重复、格式错误或溢出立即失败。`206` 须为已请求、校验器一致的 `bytes start-end/total`，起点等于现有长度，终点小于总长，实收字节数等于区间长度。最多请求 128 次，全程核对既定总长和大小上限。`416` 仅接受校验器匹配、长度一致的 `bytes */N`。缺少范围或校验器不匹配时可清空续传状态重试全量。所有成功路径在同一个独占写入句柄上核对最终长度后才发布。
-   - `ResolveFileName` 在取建议名或解码 URL 尾段并清理后，仅对比较键执行 NFKD、完整大小写折叠和 NFC，检查 `WorkshopMetadataSidecarStore.FileName` 和 `.wv-` 前缀。命中时改用 `item-{publishedFileId}.bin`，避免替换侧车、活动锁或暂存文件。
-   - 非续传独占创建同目录 `.wv-legacy-<id>-<guid>.tmp`，不获取共享锁或更改已有断点。续传使用常驻空文件 `.partial.lock` 串行化，避免解锁时删除锁文件导致不同进程锁住不同文件。共享冲突最多重试 100 次，Windows 拒绝访问最多重试 3 次，间隔 50 ms，支持取消。
-   - 目录链和各文件拒绝链接及重解析点。Windows 从卷根到目标目录逐级以 `FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES`（`0x81`）、`FileShare.ReadWrite` 和 `OpenReparsePoint | BackupSemantics` 打开并持有目录句柄，创建锁文件或暂存文件前即阻止改名，发布时按文件句柄重命名。各级目录均需列目录权限。Unix 逐段 `openat` + `O_NOFOLLOW`，在已打开目录下创建、删除和 `renameat`，不解析 libc 的 `struct stat`。macOS 对指向 `/private` 对应目录的 `/var`、`/tmp`、`/etc` 做规范化。Unix 用 `flock` 协作互斥，发布前通过 Linux `/proc/self/fd` 或 macOS `F_GETPATH` 复核源句柄路径，无法验证时失败。要求目录由可信用户控制，路径复核与 `renameat` 有时间间隙，无法隔离忽略锁的本地写入者。
-   - 真实旧版 UGC 物品（如 Portal 2 `68459208`、Skyrim `7375`）同时返回非零 `hcontent_file` 与 `file_url`。`WorkshopItemDetails.IsLegacyUgc` 必须校验 `!IsCollection && !string.IsNullOrWhiteSpace(FileUrl) && (!HasDepotManifest || FileUrlMatchesHandle(HContentFile))`（有句柄时仅对 HTTPS URL 按路径段精确匹配 `/ugc/{handle}/`），避免误路由普通 Depot 物品或合集。
-   - `TryValidateLegacyDownload` 允许未钉死或匹配 `HContentFile` 的请求走 `LegacyDownloader`，对不匹配的历史 `manifest_id` 仍抛出 `PurgedOrUnavailableManifest`（严格钉死不回退）；GUI 历史单选、多选均保留有效句柄，无句柄的行不得回退到最新版。旧版 UGC 另设“下载最新版”按钮，同批相同句柄去重，启用续传时从检查断点至发布文件均独占对应的 `.partial.lock`。`CompareManifestsAsync` 与 `VerifyRevisionAsync` 同步拒绝 `details.IsLegacyUgc`。
-8. **`ChunkProgressTracker` 单调非负进度不变量（`WorkshopVaultClient.cs`）**：
-   - 增量 `--basis` 复用时，`onBytesReused` 可能先于 `RandomAccess.WriteAsync` 递增 `bytesWritten`。`ChunkProgressTracker` 必须确保上报的 `BytesDownloaded` 与 `BytesReused` 均非负且单调不减，二者之和等于已落盘 `bytesWritten`，最终收敛至精确总量。
-9. **`ConnectCmWithRetryLockedAsync` 有限重试且不静默降级（`WorkshopVaultClient.cs`）**：
-   - 仅在初始 CM 建连遇到可重试瞬态断连或超时（`IsRetryableCmDisconnect`）时，通过 `ExecuteWithCmRetryAsync` 与 `ConnectCmWithRetryLockedAsync` 最多尝试 `MaxCmConnectAttempts = 4` 次，切换不同 `(ProtocolTypes, Host, Port)` 候选端点。失效缓存目录最多刷新一次。第 3 次尝试（从零计数的 `attempt == 2`）优先选用与上次不同的可用协议。`HandleDisconnected(false)` 后维持 `_expectingDisconnect = false` 以便快速失败，并在下次连接时推进 `_sessionGeneration`/`_pendingConnectGen`。
-   - 先限时等待上一个本地主动断开回调，再以 `_expectingDisconnect = false` 启动每次连接。目录仅在使用旧缓存或重试耗尽时失效。
-   - **禁止**重试 `LogOn`、致命鉴权/参数错误或已取消的 `CancellationToken`，且不得改动 `_isAnonymous` / `_authenticatedSessionLost`。
-10. **跨平台凭据存储零命令行泄密与 Fail-Closed（`Auth/PlatformCredentialStores.cs`）**：
-    - `SecretServiceCredentialStore`（Linux `secret-tool`）与 `MacKeychainCredentialStore`（macOS `/usr/bin/security`）严禁将密码、Refresh Token 或动态账号标识写入进程 `argv`（Linux 仅走 `stdin`；macOS 使用 `security -i` + 十六进制 `-X` 经 `stdin` 传递，并转义引号/反斜杠、拒绝 `\r`/`\n`/`\0`、即使退出码为 `0` 也检查 `stderr`）。
-    - `CredentialPayloadCodec` 限制载荷 64 KiB、执行 `CryptographicOperations.ZeroMemory`、将所有辅助程序失败映射到固定诊断类别，禁止转发原始输出或数字续行，并在 Unix 下以 `0600` 创建兄弟锁文件 `.wv-login.lock`。
-    - `--remember` 在密码或二维码交互前由实际后端一次性读取并验证凭据快照，保存时在锁内重新读取并比较。只有确认不存在才能使用空快照。DPAPI 遇到路径缺失时向上查找可访问的目录，拒绝普通文件祖先和不可用根目录。最近的现有祖先为重解析点时，用 `CreateFileW` 跟随链接打开目标并按句柄确认目录属性，悬空联接不得视为凭据缺失。显式登出持锁读取文件属性，复用 `IsConfirmedAbsent` 确认缺失。目录占位、凭据文件为重解析点、锁或文件访问失败均报 `IoError`。Unix 辅助工具返回成功但记录为空、损坏或过大时，严格读取报错，普通 `Load()` 返回 `null`，可显式删除损坏条目。
-    - Linux 路径键保留原始拼写。`secret-tool store` 的 JSON 输入最多 8191 个 UTF-8 字节。`lookup` 要求完整、严格有效的 UTF-8，原始输出（含尾部空白）最多 65,536 字节。
-    - Linux 搜索必须退出码 0，`stderr` 在 132,096 字节内完整且无诊断。[libsecret 0.21.7](https://github.com/GNOME/libsecret/blob/0.21.7/tool/secret-tool.c#L370-L412) 将属性写入 `stderr`，路径头、标签与凭据内容等写入 `stdout`。也接受完整元数据位于 `stderr` 的布局。仅当 `stderr` 为空时从 `stdout` 识别匹配。显式登出允许因凭据过大而截断 `stdout`，仍须确认匹配。清除会影响全部匹配的已解锁条目，`clear` 退出码须为 0 且错误流完整、为空。
-    - `ForgetMatching` 在同一锁内按相同属性执行 `lookup`、`search --all` 和 `clear`。仅凭据匹配且搜索完整、可确认唯一时才清除。搜索结果须恰好有一个完整属性块，核对服务属性和 `attribute.account`。单独的路径头或标签、缺失或冲突字段、多个块都不能证明唯一。无法确认时返回受控 `IoError`。锁只能串行化协作进程，外部密钥环操作仍可能在搜索与清除之间改变条目。
-    - macOS `security -i` 整行（含转义参数和换行）必须小于 4095 个 UTF-8 字节。查询成功要求错误流至多含空白，删除允许标准输出中的属性及错误流中的 `password has been deleted.`。各平台均拒绝截断的错误流，读取凭据时拒绝截断的内容。
-    - macOS 解析目录链接后逐段查询父目录所在卷。区分大小写时仅用 NFC，否则先 NFD，再按 [Unicode 17.0 C+F](https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt) 完整折叠并转回 NFC。锁和标记使用同一折叠拼写，哈希输入沿用 v2 大写编码以保留普通路径的键。当前键固定使用 `steam-login-v2-`，原始拼写的迁移键沿用 `49acec8` 的 `steam-login-v1-`。链接悬空、循环、祖先为普通文件或无法确定卷行为时停用该范围。仅在退出码 44 且唯一诊断匹配已知缺失消息、同时没有迁移标记时，才允许回读原始拼写的旧键。
-    - 在保存规范化键前，持有兄弟锁并原子写入该范围的私有标记（Unix `0600`）。旧版空文件和新版空集合均禁止回退。标记损坏或不可读时严格操作报错。只有首次写入失败且确认新键不存在，才可撤销本次临时标记。已生效的标记永久保留，仅接受带 16 位小写十六进制后缀的 v1 旧键，拒绝重复、当前键及任何 v2 键。显式 `Forget` 删除规范化键、当前拼写的旧键及全部待清理键，确认删除或不存在后逐项移出集合，部分失败须报错并保留重试信息。`ForgetMatching` 只删除逐项核对后匹配的记录。旧键一旦匹配，必须在删除前登记，失败时保留待清理项。
-    - CLI 通过 `IWorkshopBackend.LoginWithPasswordPromptAsync` 延迟密码输入，存储名称来自 `CredentialBackendName`。交互登录仅查询已提交的内存 `SessionStatus`，掉线或匿名状态返回 `NetworkError`（退出码 6）。重连时仍须校验预期账号。
-    - 当系统守护进程或工具不可用时必须 **Fail-Closed**：`Load()` 返回 `null`，`Save()` 抛出可操作的 `WorkshopException(PlatformNotSupported)`，**绝不将明文凭据落盘**。
+1. **Steam 会话代次、并发与缓存隔离**：`ConnectionPhase` / `_sessionGeneration` / `SessionLease`、`HandleLoggedOn`/`HandleLoggedOff` 非阻塞与锁外取消、`PublicCache` 跨下载取消隔离、`GetOrFetchCachedAsync`/`ServerAccess` 失败驱逐、`CreateIndexedLookahead` 按索引建键、`ChunkProgressTracker` 单调非负、非 OK `ResultCode` 与 CM 有限重试。
+2. **文件系统安全、断点续传与旧版 UGC 下载**：`PartialStore` `.lock` 互斥、`IsLegacyUgc` `/ugc/{handle}/` 精确匹配与严格钉死、目录句柄（Windows `0x81` / Unix `openat` + `O_NOFOLLOW` + `flock`）、Unicode 保留内部文件名改写、`.partial.meta` v3 与 RFC 9110 `Content-Range` / 强 ETag 校验。
+3. **跨平台凭据存储与隐私零泄露**：零 `argv` 传密与内存清零、`stdin`/`stdout`/`stderr` 字节上限与截断标记、`LoadStrict` 预检/CAS、macOS 卷感知规范化与单向迁移标记、Linux `ForgetMatching` 唯一完整属性块校验、Fail-Closed 策略。
+4. **WPF Material Design 3 UI 与控制台宿主**：`ConsoleHost` 三槽句柄归属与统一回滚、`_connectGate` 并发重连与后台释放、M3 模板/焦点环/滚动条/外部 HTTPS 校验与 `1024×680` 布局边界。
 
-### WPF M3 UI 与 App 不变量
-- **控制台句柄**：附加后须先确认重定向句柄恢复成功，再分配控制台替代句柄。初始化失败时 CLI 返回退出码 1，不写诊断、不刷新未确认可用的流。初始化回滚和正常释放共用同一流程。先尝试恢复，再读取 stdin、stdout、stderr 全表，包括未替换的槽。恢复失败或任一槽仍引用的句柄必须保留。读取失败则不关闭任何替代句柄。只有本次附加且全部替代句柄均已确认解绑并关闭时才允许 `FreeConsole()`。
-1. **并发连接合并与防降级（`MainViewModel.EnsureConnectedAsync`）**：
-   - 使用 `_connectGate` 信号量串行重连并在锁内二次检查 `IsLoggedIn`；非匿名会话掉线不回退匿名；启动自动登录兜底仅捕获 `AuthExpired | AuthFailed | RequiresLogin`。
-2. **未捕获异常与退出防死锁（`Observable.cs`、`GuiApp.xaml.cs`）**：
-   - 所有 `AsyncRelayCommand` 绑定 `onError`；注册 `DispatcherUnhandledException` 与 `TaskScheduler.UnobservedTaskException`；`OnExit` 在后台线程 `Task.Run(...).Wait(5s)` 释放后端，Core 关闭链路使用 `.ConfigureAwait(false)`。
-3. **Material Design 3 WPF 模板细节（`Theme.xaml`、`MainWindow.xaml`、`LoginDialog.xaml.cs`、`SettingsDialog.xaml[.cs]`）**：
-   - `M3OutlinedTextBox` / `PasswordBox` / 可编辑 `ComboBox` 的 `PART_ContentHost` 禁止加 `Margin="{TemplateBinding Padding}"`（否则水平内边距翻倍）。
-   - 键盘焦点环使用零布局偏移的 `FocusRing` 叠加层（主色描边；`M3FilledButton` 与选中态 `M3SwitchCheckBox` 使用高对比内嵌 `M3OnPrimaryBrush`）。
-   - 垂直 `ScrollBar` 仍由 WPF `Track` 原生计算。许可证长文本样式限定 `SystemParameters.VerticalScrollBarButtonHeightKey = 64`（最小滑块 `32px`），短轨道默认值 `32`（最小滑块 `16px`），更新说明行最小高度 `120px`，避免短轨道隐藏滑块，水平滚动条保持不变。
-   - `SettingsViewModel.TryOpenExternalHttpsUrl` 仅允许无控制字符的 `https://` URL，捕获启动异常并反馈到状态栏/弹窗。
-   - `LoginDialog` 切换扫码/账密页签时必须调用 `_vm.CancelActive()` 释放 `IsBusy`。
-   - `AvailableManifestIds.Clear()` 前必须快照并在重填后恢复 `DiffBaseManifest` / `DiffTargetManifest`。
-   - 最小窗口 `1024x680`（含 6 条长 URL 最近查询、欢迎态空历史遮罩、合集 8 列、队列长报错换行）已实测 0px 溢出；空历史遮罩需保留 `Margin="0,40,0,0"` 避开 `40px` 表头；队列报错横幅使用 2 列 `Grid`（`Auto` + `*`）保证 `TextWrapping="Wrap"` 生效。
-   - 左侧导航栏 4 个同级 `RadioButton` 不设全局 `GroupName`，避免跨窗口互斥污染。
+修改上述任一模块前请直接查阅 [`docs/INVARIANTS.md`](./INVARIANTS.md)。
 
 ---
 
@@ -164,9 +113,12 @@ WorkshopVault/
 
 ### 常用命令
 ```powershell
-# 1. 验证两种构建配置
-dotnet build WorkshopVault.sln -c Debug -m:1 -nodeReuse:false
-dotnet build WorkshopVault.sln -c Release -m:1 -nodeReuse:false
+# 一键全量验收（清代理、Debug/Release 零警告构建、全量测试、CLI 合规冒烟、YAML 重复键与 git diff --check）
+pwsh -NoProfile -File scripts/verify.ps1
+
+# 1. 手动验证两种构建配置（零警告）
+dotnet build WorkshopVault.sln -c Debug -m:1 -nodeReuse:false -p:TreatWarningsAsErrors=true
+dotnet build WorkshopVault.sln -c Release -m:1 -nodeReuse:false -p:TreatWarningsAsErrors=true
 
 # 2. 清除当前进程的代理变量，运行全部 446 项测试（362 Core + 77 App + 7 CLI）
 Remove-Item Env:http_proxy, Env:https_proxy, Env:HTTP_PROXY, Env:HTTPS_PROXY -ErrorAction SilentlyContinue
@@ -287,7 +239,7 @@ Start-Process $wv -ArgumentList 'login','--username','<user>','--remember','--da
 
 ## 7. 2027-01-02 加固里程碑与新一轮交接指南
 
-Round 5 和 Review Rounds 1–4 的全部确认问题均已修复并完成本机门禁复验（Windows Release **446 / 446**，Ubuntu 24.04 WSL Linux `.NET 10.0.16` Core **362 / 362**，Debug/Release 均 0 警告 0 错误）。2027-01-02 追加的最终只读审查（`r5-review-07`）新检出的 5 项边缘边界问题已完整记录于 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md) 第 2 节，按计划留待后续迭代处理。
+Round 5 和 Review Rounds 1–4 的全部确认问题均已修复并完成本机门禁复验（Windows Release **446 / 446**，Ubuntu 24.04 WSL Linux `.NET 10.0.16` Core **362 / 362**，Debug/Release 均 0 警告 0 错误）。2027-01-02 追加的最终只读审查（`r5-review-07`）新检出的 5 项边缘边界问题已独立归档于 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md)，按计划留待后续迭代处理。
 
 ### 7.1 已完成的审计、修复与架构减法
 针对 `origin/main..49acec8`（2026-12-29 的 6 个提交）已完成 1 轮多代理全量审计（4 × Helium XHigh + 1 × Neon XHigh 复核，检出 29 项缺陷）及 5 轮独立只读审查与修复迭代，改动已完整合入主工作区 `<workspace>`（`HEAD` 仍为 `49acec8`，**35 个已修改跟踪文件及新增的 `AGENTS.md`、`src/WorkshopVault.Core/UnicodeCaseFolding.cs`**，均未暂存/未提交/未推送；原隔离 worktree `<isolated-worktree>` 未删除）：
@@ -371,7 +323,7 @@ Round 5 和 Review Rounds 1–4 的全部确认问题均已修复并完成本机
 
 ### 7.7 最终只读审查遗留项与下阶段待办（2027-01-02 新交接）
 
-2027-01-02 最终只读审查（`r5-review-07`，`GPT-6.3-Astra xhigh`）未改代码，仅记录以下 **5 项遗留边界问题**（完整源码位置、离线复现数据与建议 Shift Left 修法均见 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md) 第 2 节）：
+2027-01-02 最终只读审查（`r5-review-07`，`GPT-6.3-Astra xhigh`）未改代码，仅记录以下 **5 项遗留边界问题**（完整源码位置、离线复现数据与建议 Shift Left 修法均见 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md)）：
 
 | ID | 级别 | 位置 | 摘要（仅记录 / Deferred） |
 | --- | --- | --- | --- |
@@ -389,7 +341,7 @@ Round 5 和 Review Rounds 1–4 的全部确认问题均已修复并完成本机
 5. **后续发版**：上述验证完成后再打 `v0.1.1` / `v0.2.0` Tag 触发自动 Release。
 
 #### 新对话快速接续提示（可直接复制使用）
-> 请先阅读 `AGENTS.md`、`docs/HANDOVER.md`（第 7 节）与 `docs/AUDIT_LOG.md`（第 2 节）。当前 `main` 已提交并推送至 GitHub（包含 Round 5 与 Review Rounds 1–4 全部加固修复，Windows Release 446/446 + WSL Core 362/362 全绿）。如需继续加固，请优先按 `AGENTS.md` 的 Shift Left 原则处理 `docs/AUDIT_LOG.md` 第 2 节记录的 5 项遗留问题（`R5F-H01`～`R5F-M02`），或先核查最新 GitHub Actions CI 在 Windows / Ubuntu / macOS 矩阵上的运行结果。
+> 请先阅读 `AGENTS.md`、`docs/HANDOVER.md`（第 7 节）与 `docs/KNOWN_ISSUES.md`。当前 `main` 已包含 Round 5 与 Review Rounds 1–4 全部加固修复（Windows Release 446/446 + WSL Core 362/362 全绿）。如需继续加固，请优先按 `AGENTS.md` 的 Shift Left 原则处理 `docs/KNOWN_ISSUES.md` 中记录的 5 项遗留问题（`R5F-H01`～`R5F-M02`），或先核查最新 GitHub Actions CI 在 Windows / Ubuntu / macOS 矩阵上的运行结果。
 
 #### Windows 提交前行尾复核命令
 ```powershell

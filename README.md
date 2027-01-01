@@ -1,6 +1,6 @@
 # WorkshopVault
 
-[English](README.md) | [简体中文](README.zh-CN.md) | [Engineering Handover (`docs/HANDOVER.md`)](docs/HANDOVER.md) | [Audit Log (`docs/AUDIT_LOG.md`)](docs/AUDIT_LOG.md)
+[English](README.md) | [简体中文](README.zh-CN.md) | [Engineering Handover (`docs/HANDOVER.md`)](docs/HANDOVER.md) | [Known Issues (`docs/KNOWN_ISSUES.md`)](docs/KNOWN_ISSUES.md) | [Audit Log (`docs/AUDIT_LOG.md`)](docs/AUDIT_LOG.md)
 
 A standalone Windows Steam Workshop historical version browser, manifest diff viewer, and downloader built as a single dual-mode `.NET 10` executable (`WorkshopVault.exe`) — featuring a pure-WPF **Material Design 3** dark tonal desktop GUI and a scriptable CLI. Extracted and generalized from the RimArcho Steam Connector (RSC) download engine.
 
@@ -9,7 +9,7 @@ A standalone Windows Steam Workshop historical version browser, manifest diff vi
 >
 > Substantial portions of this repository — including the generalized SteamKit2 engine refactoring, authentication/session state machine, WPF Material Design 3 desktop UI, CLI, automated test suite, and documentation — were authored and reviewed with AI assistance (**Antigravity** / Gemini multi-agent swarm and **Codex** / GPT-6.3-Astra) under human direction.
 >
-> - All seven [Round 5 fixes](docs/HANDOVER.md#72-round-5) (R5-H01 through R5-L03) and all confirmed findings from [Review Round 1](docs/HANDOVER.md#73-review-round-1), [Round 2](docs/HANDOVER.md#74-review-round-2), [Round 3](docs/HANDOVER.md#75-review-round-3), and [Round 4](docs/HANDOVER.md#76-review-round-4) are fixed. All local gates passed on 2027-01-02; five deferred boundary findings from the final read-only audit (`r5-review-07`) are tracked in [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md).
+> - All seven [Round 5 fixes](docs/HANDOVER.md#72-round-5) (R5-H01 through R5-L03) and all confirmed findings from [Review Round 1](docs/HANDOVER.md#73-review-round-1), [Round 2](docs/HANDOVER.md#74-review-round-2), [Round 3](docs/HANDOVER.md#75-review-round-3), and [Round 4](docs/HANDOVER.md#76-review-round-4) are fixed (archived in [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md)). All local gates passed on 2027-01-02; five open deferred boundary findings from the final read-only audit (`r5-review-07`) are tracked separately in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 > - Windows Release passed **446/446** offline tests (362 Core + 77 App + 7 CLI). Ubuntu 24.04 under WSL passed **362/362** Core tests using the Release assembly and Linux .NET 10.0.16. Platform-specific checks run only on their target OS. Earlier checks covered desktop layouts with synthetic data and **anonymous live E2E tests** against the Steam Workshop (covering Harmony history/search/diff/delta-reuse download/verify, 100+ item collections, batch downloads, and legacy `file_url` UGC downloads).
 > - **Authenticated live end-to-end validation (real Steam accounts, Steam Guard, DPAPI persistence, and private/friends-only items) as well as native APFS and live Linux/macOS keyring tests still require manual runs on real hosts.**
 > - Please review the source code, verify release SHA-256 checksums, and use Steam account credentials and downloaded artifacts at your own discretion.

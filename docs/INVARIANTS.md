@@ -1,0 +1,96 @@
+# WorkshopVault 架构与实现不变量（`docs/INVARIANTS.md`）
+
+本文档是 `WorkshopVault` 经过多轮独立代码审查与回归沉淀的模块级技术不变量权威源。修改对应子系统前先核对相关条款，变更行为时同步更新本文档与回归测试。
+
+---
+
+## 1. Steam 会话代次、并发与缓存隔离
+
+涉及文件：`src/WorkshopVault.Core/WorkshopVaultClient.cs`、`Engine/CdnPool.cs`、`Engine/PublicCache.cs`、`Engine/DirectoryCache.cs`、`Engine/VersionResolver.cs`
+
+1. **单向不可变代次与会话租约**：
+   - 使用显式 `ConnectionPhase`（`Disconnected` → `Connecting` → `ConnectedAwaitingAuth` → `LoggingOn` → `LoggedOn`）、单向递增的 `_sessionGeneration` 与 `LogOnAttempt` 隔离过期回调。
+   - 每次 Steam CM 建连独占 `SteamClient`、`CallbackManager` 与回调泵；四种会话回调与延迟凭据写入/撤销必须在锁内核验订阅时绑定的连接代次（`_sessionGeneration`）。同一代次在已确认凭据写入未完成前，即使发生断连也不得丢弃明确撤销（`Revoked`）。
+   - `HandleLoggedOn` 收到 `EResult.OK` 时先清空 `_logOnAttempt = null`；`ConnectAndLoginLockedAsync` 在提交 `_phase = LoggedOn` / `_activeSession` 前后均核验 `_isConnected && _phase == LoggingOn && _sessionGeneration == expectedGeneration`。准备登录、`LogOn` 或延迟保存失败均须断开并重置状态；收到 OK 后在锁内保留本代次确认及待存凭据直至提交或回滚，即使等待已超时回滚也要尝试 `LogOff`。
+   - 在途请求由 `SessionLease` 引用计数保活；`SessionHandle` 绑定代次、`SteamClient`、Cell ID、Depot 查询缓存、CDN 客户端与匿名缓存。发起清单请求、取密钥、刷新令牌或下载前须确认当前代次仍有效，禁止从旧租约读取可变全局客户端。
+2. **回调泵非阻塞、锁外取消与防静默降级**：
+   - `HandleLoggedOn` / `HandleLoggedOff` 先完成在途状态通知，将系统密钥环读写与外部子进程清理交给后台线程执行，避免阻塞 SteamKit2 单线程回调泵；`DisposeAsync` 必须幂等、与连接锁串行化，并对回调异常隔离（最多等待凭据清理 1.5 秒）。
+   - 绝不在持有 `_sessionSync` 等内部锁时调用 `CancellationTokenSource.Cancel()`，防止外部注册回调抛错或重入导致死锁。
+   - 登录态掉线/被踢（`LoggedOffCallback`）后置 `_authenticatedSessionLost`，`EnsureLoggedInAsync` 仅允许使用匹配的保存凭据重登或抛出 `RequiresLogin`，绝不静默降级为匿名。
+3. **`PublicCache` 跨下载取消隔离**：
+   - `PublicCache` 仅在匿名模式启用（登录态禁用）。
+   - 单飞共享 chunk 时，owner 取消或抛错不得传染 waiter：waiter `await flight.Value.WaitAsync(ct)` 捕获异常且 `!ct.IsCancellationRequested` 时，先在 `lock (_pending)` 下用 `ReferenceEquals` 驱逐已死的 `flight`（`RemoveFlight`）再回退重试一次。
+   - `WorkshopVaultClient.ExecuteDepotJobsAsync`、`MainViewModel.RunDownloadTaskAsync`、`CliRunner.RunAsync` 在跨下载取消隔离边界仅在 `when (ct.IsCancellationRequested)` 时将 `OperationCanceledException` 认定为本次取消；超时转换和后台故障观测保留各自处理条件。
+4. **缓存/Token 失败驱逐、批量钉死预取与进度单调性**：
+   - `GetOrFetchCachedAsync` 与 `ServerAccess` 透传单次请求 `CancellationToken`（不在构造期捕获首个调用方 `ct`），同步/异步异常或取消时移除失败 `Lazy`。
+   - `CreateIndexedLookahead` 按任务索引 `pos` 而非 `PublishedFileId` 建键，避免 `[A@m1, B, A@m2]` 串版本。
+   - `ChunkProgressTracker` 保证上报的 `BytesDownloaded` 与 `BytesReused` 均非负且单调不减，二者之和等于已落盘 `bytesWritten`，最终收敛至精确总量。
+5. **非 OK `PublishedFileDetails.ResultCode` 与 CM 有限重试**：
+   - 非 OK 的 `ResultCode`（如 `9 FileNotFound` / `15 AccessDenied`）按失败处理：`GetCollectionDetailsAsync` 先 `EnsureItemAccessible(details)` 再检查 `!IsCollection` 并过滤非 OK 子项；`CliRunner.RunDetailsAsync` 返回对应退出码 `4`/`3`；`MainViewModel.QueryAsync` 校核 `ResultCode == 1` 后再更新 `CurrentItem`。
+   - 仅初始 CM 建连遇可重试瞬态断连/超时（`IsRetryableCmDisconnect`）时通过 `ConnectCmWithRetryLockedAsync` / `ExecuteWithCmRetryAsync` 最多尝试 `MaxCmConnectAttempts = 4` 次，切换不同 `(ProtocolTypes, Host, Port)` 候选（第 3 次优先换协议，旧缓存目录最多刷新一次）。先限时等待上一次主动断开回调再以 `_expectingDisconnect = false` 启动；不重试 `LogOn`、致命鉴权/参数错误或已取消的 `CancellationToken`，且不改动 `_isAnonymous` / `_authenticatedSessionLost`。
+
+---
+
+## 2. 文件系统安全、断点续传与旧版 UGC 下载
+
+涉及文件：`src/WorkshopVault.Core/Engine/PartialStore.cs`、`Engine/FileMaterializer.cs`、`Engine/LegacyDownloader.cs`、`OutputNaming.cs`、`UnicodeCaseFolding.cs`、`WorkshopModels.cs`
+
+1. **同物品并发下载 `.partial` 独占锁（`PartialStore.cs`）**：
+   - 每个进行中的 `.wv-<id>-<guid>.partial` 目录持有兄弟 `.lock`（Windows 为 `FileShare.None` + `DeleteOnClose`）；复用或清理旧 `.partial` 时跳过带锁目录，防止同物品并发下载互删在途文件。
+2. **旧版 UGC 判定与严格钉死**：
+   - 真实旧版 UGC（如 Portal 2 `68459208`、Skyrim `7375`）同时带非零 `hcontent_file` 与 `file_url`。`WorkshopItemDetails.IsLegacyUgc` 必须校验 `!IsCollection && !string.IsNullOrWhiteSpace(FileUrl) && (!HasDepotManifest || FileUrlMatchesHandle(HContentFile))`（有句柄时仅对 HTTPS URL 按路径段精确匹配 `/ugc/{handle}/`）。
+   - `TryValidateLegacyDownload` 仅允许未钉死或匹配 `HContentFile` 的请求走 `LegacyDownloader`，不匹配的历史 `manifest_id` 抛出 `PurgedOrUnavailableManifest`；`CompareManifestsAsync` 与 `VerifyRevisionAsync` 同步拒绝 `details.IsLegacyUgc`；GUI 历史无句柄行不得回退最新版。
+3. **目录归属、锁机制与路径安全**：
+   - 逐级拒绝符号链接与重解析点（macOS 仅规范化指向 `/private` 的 `/var`、`/tmp`、`/etc` 系统别名）。
+   - Windows 从卷根到目标目录逐级以 `FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES`（`0x81`）、`FileShare.ReadWrite` 和 `OpenReparsePoint | BackupSemantics` 打开并保持目录句柄，阻止建锁/暂存前改名，发布时按文件句柄重命名。
+   - Unix 逐段 `openat` + `O_NOFOLLOW` 和协作式 `flock`，在 `renameat` 前经 Linux `/proc/self/fd` 或 macOS `F_GETPATH` 复核路径绑定，不依赖 libc `struct stat` 布局（要求输出目录受可信用户控制）。
+   - 非续传独占新建随机 `.wv-legacy-<id>-<guid>.tmp`，不获取共享锁或改动已有断点；续传持有常驻空文件 `.partial.lock`（共享冲突最多重试 100 次，Windows 拒绝访问最多 3 次，间隔 50 ms，支持取消）。
+4. **保留内部文件名保护**：
+   - `ResolveFileName` 从建议名或解码 URL 尾段清理后，仅对比较键执行 NFKD、Unicode 17.0 C+F 完整折叠和 NFC，检查 `.workshopvault-meta.json` 与 `.wv-` 前缀；命中时改用 `item-{publishedFileId}.bin`。
+5. **`.partial.meta` v3、先失效再写入与 HTTP 校验器**：
+   - `_legacyHttp` 禁用自动重定向，最多手动跟随 5 跳，拒绝 `https → http`。
+   - `.partial.meta` v3 绑定 `publishedFileId`、规范化原始与最终 URL 的 SHA-256（去片段）、已写字节数、内容 SHA-256、已知总长及唯一校验器；拒绝旧版/畸形/不匹配记录，不保存明文 URL 或签名参数。
+   - 仅 `200 OK` 可全量替换（先校验长度上限）；截断或追加前确认旧元数据已删除或不存在，超限、校验器不可用或元数据写入失败同样失效，删除失败立即报错；仅对可验证中断传输写断点。
+   - 仅向已记录的最终 URL 发送 `Range` / `If-Range`。存在 ETag 时仅接受可序列化 ASCII 强标签（引号内 `0x21..0x7E` 且排除 `0x22`），无 ETag 时才允许严格原始 HTTP-date 且 `Date - Last-Modified >= 1s`。
+   - `206` 与 `416` 从 `Content.Headers.NonValidated` 仅接受单条原始 `Content-Range`（重复/内部非法空白/溢出即失败）。`206` 逐段核验起点、总长与实收字节数（最多 128 次）；`416` 仅接受 `bytes */N`。所有成功路径在同一独占写入句柄上复核最终长度后再发布。
+
+---
+
+## 3. 跨平台凭据存储与隐私零泄露
+
+涉及文件：`src/WorkshopVault.Core/Auth/CredentialStore.cs`、`Auth/PlatformCredentialStores.cs`
+
+1. **零命令行传参、内存清零与受控诊断**：
+   - 密码、Refresh Token 与动态账号标识绝不写入进程 `argv`；Linux `secret-tool` 与 macOS `security -i`（十六进制 `-X`，拒绝 `\r`/`\n`/`\0`）仅经 `stdin` 传递，缓冲区使用 `CryptographicOperations.ZeroMemory` 清零。
+   - `CredentialPayloadCodec` 限制载荷 64 KiB、Unix 创建 `0600` 兄弟锁 `.wv-login.lock`，并将所有辅助进程失败（含截断、退出码 0 但带异常 `stderr`）映射到固定受控错误类别，绝不透传原始 `stderr`/`stdout`。
+   - 后端守护进程或工具不可用时 Fail-Closed（`Load()` 返回 `null`，`Save()` 抛 `PlatformNotSupported`），绝不明文落盘。
+2. **辅助工具字节上限与严格预检/CAS**：
+   - macOS `security -i` 单行（含转义与换行）严格 `< 4095` UTF-8 字节；Linux `secret-tool store` 载荷严格 `<= 8191` UTF-8 字节；`lookup` 严格验证 UTF-8，含末尾空白最多 `65,536` 字节；管道截断上限 `132,096` 字节且标记 `StandardOutputTruncated` / `StandardErrorTruncated`。
+   - `--remember` 在密码/二维码交互前由实际后端执行一次严格预检快照（`LoadStrict()`），保存时在锁内重读并 CAS 比较；只有确认不存在才允许空快照。
+   - Windows DPAPI 遇路径缺失向上查找可访问目录，拒绝普通文件祖先和不可用根目录，重解析点祖先经 `CreateFileW` 跟随确认目录属性（悬空联接不视为缺失）；显式登出遇目录占位、重解析点文件、锁或访问失败均报 `IoError`。
+   - CLI 登录结果读取已提交内存 `SessionStatus`，掉线或匿名返回 `NetworkError`（退出码 `6`）。
+3. **macOS 卷感知规范化与单向迁移**：
+   - 当前键固定 `steam-login-v2-`，按解析后的物理路径逐段用 `pathconf(_PC_CASE_SENSITIVE)` 查询父卷：区分大小写时仅 NFC，否则 NFD → Unicode 17.0 C+F 完整折叠 → NFC；无法确定卷行为或路径异常时停用该范围。等价目录共用 v2 键、锁与私有迁移标记（Unix `0600`，锁内原子更新，仅接受 16 位小写十六进制后缀的合法 v1 旧键且不等于当前键）。
+   - 原始拼写旧键保留 `steam-login-v1-`。仅在退出码 44、唯一诊断匹配已知缺失文本且无迁移标记时允许回读 v1；一旦迁移生效永久禁止回退。`ForgetMatching` 逐项核对内容，匹配旧键先登记再删除；显式 `Forget` 重试全部待清理键，确认删除或不存在后移出集合并保留标记。
+4. **Linux 查询与唯一性删除**：
+   - 路径键保留原始拼写；`lookup`、`search --all` 与 `clear` 共用同一组属性。
+   - 两种删除均要求搜索退出码 0、`stderr` 未截断且仅含已知元数据（为空时才解析 `stdout`）。显式登出在确认匹配且 `stderr <= 132,096` 字节时允许 `stdout` 因凭据过大截断。
+   - `ForgetMatching` 须凭据匹配且 `search --all` 仅有唯一完整且服务与账号均匹配的属性块（拒绝孤立路径头/标签、缺失/冲突/多块）；无法确认时报 `IoError` 且不调用 `clear`。`clear` 要求退出码 0 且 `stderr` 为空、未截断。
+
+---
+
+## 4. WPF Material Design 3 UI 与控制台宿主
+
+涉及文件：`src/WorkshopVault.App/ConsoleHost.cs`、`ViewModels/MainViewModel.cs`、`ViewModels/Observable.cs`、`Gui/`
+
+1. **Windows 双模式控制台句柄归属（`ConsoleHost.cs`）**：
+   - 附加后先确认重定向句柄恢复成功，再分配控制台替代句柄；初始化失败 CLI 返回退出码 `1`，不写诊断、不刷新未确认可用的流。
+   - 初始化回滚与正常释放共用同一恢复逻辑：先尝试恢复，再复核 `stdin`/`stdout`/`stderr` 全部三个标准表项；仍被任何槽引用或恢复失败的句柄保留，回滚读取返回 `INVALID_HANDLE_VALUE` 时不关闭整个集合。仅当本次新附加控制台且全部替代句柄均确认解绑并关闭后才调用 `FreeConsole()`。
+2. **并发重连、未捕获异常与退出防死锁**：
+   - `MainViewModel.EnsureConnectedAsync` 用 `_connectGate` 串行重连并在锁内二次检查 `IsLoggedIn`；非匿名掉线不回退匿名；启动自动登录兜底仅捕获 `AuthExpired | AuthFailed | RequiresLogin`。
+   - 所有 `AsyncRelayCommand` 绑定 `onError`；注册 `DispatcherUnhandledException` 与 `TaskScheduler.UnobservedTaskException`；`OnExit` 在后台线程 `Task.Run(...).Wait(5s)` 释放后端，Core 关闭链路保持 `.ConfigureAwait(false)`。
+3. **Material Design 3 WPF 模板细节**：
+   - `M3OutlinedTextBox` / `PasswordBox` / 可编辑 `ComboBox` 的 `PART_ContentHost` 不加 `Margin="{TemplateBinding Padding}"`（避免水平内边距翻倍）。
+   - 键盘焦点环采用零布局偏移 `FocusRing` 叠加层（`M3FilledButton` 与选中态 `M3SwitchCheckBox` 使用 `M3OnPrimaryBrush`）。
+   - 垂直 `ScrollBar` 保持 WPF `Track` 原生计算：许可证长文本限定 `SystemParameters.VerticalScrollBarButtonHeightKey = 64`（最小滑块 `32px`），短轨道默认 `32`（最小 `16px`），更新说明行最小高度 `120px`。
+   - `SettingsViewModel.TryOpenExternalHttpsUrl` 仅允许无控制字符的 `https://` URL；`LoginDialog` 切换页签时调用 `_vm.CancelActive()`；`AvailableManifestIds.Clear()` 前后快照并恢复 `DiffBaseManifest` / `DiffTargetManifest`；空历史遮罩保留 `Margin="0,40,0,0"`；队列报错横幅采用 2 列 `Grid`（`Auto` + `*`）；左侧导航 4 个 `RadioButton` 不设全局 `GroupName`；最小窗口 `1024×680` 保持 0px 溢出。
