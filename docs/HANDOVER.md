@@ -1,8 +1,8 @@
 # WorkshopVault 工程交接文档（Engineering Handover）
 
-> **最后更新**：2027-01-02 | **仓库**：https://github.com/Zhu555o/WorkshopVault | **目标版本**：`v0.1.1`（`Directory.Build.props` 已升级至 `0.1.1`，自动 Release 同步上传 Windows `win-x64` 单文件 exe 以及 Linux `linux-x64` / macOS `osx-arm64` CLI 压缩包；历史审计台账见 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)） | **分支**：`main`
+> **最后更新**：2027-01-02 | **仓库**：https://github.com/Zhu555o/WorkshopVault | **目标版本**：`v0.1.1`（`Directory.Build.props` 已升级至 `0.1.1`，CI/Release 矩阵已扩展至 6 目标：Windows `win-x64`/`win-arm64` 单文件 exe 与 Linux `linux-x64`/`linux-arm64`、macOS `osx-arm64`/`osx-x64` CLI 压缩包；历史审计台账见 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)） | **分支**：`main`
 >
-> **AI 创作说明**：本项目主体代码、Material Design 3 WPF 界面、测试与文档由 **Antigravity（Google DeepMind AI 助手 / Gemini 多智能体 Swarm）** 与 **Codex（OpenAI Codex / GPT-6.3-Astra）** 在 **Zhu555o** 指导下协作完成，并经过多轮独立只读代码审查与视觉渲染核验。交接时请重点关注 [`docs/INVARIANTS.md`](./INVARIANTS.md) 中的并发不变量、[`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md) 中的 5 项未修复遗留问题与待实网验证清单。
+> **AI 创作说明**：本项目主体代码、Material Design 3 WPF 界面、测试与文档由 **Antigravity（Google DeepMind AI 助手 / Gemini 多智能体 Swarm）** 与 **Codex（OpenAI Codex / GPT-6.3-Astra）** 在 **Zhu555o** 指导下协作完成，并经过多轮独立只读代码审查与视觉渲染核验。`r5-review-07` 检出的 5 项边界问题已全部修复并归档至 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)；交接时请重点关注 [`docs/INVARIANTS.md`](./INVARIANTS.md) 中的并发与安全不变量，以及 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md) 中的实机/实网验证清单与 CI 观测记录。
 
 ---
 
@@ -33,10 +33,10 @@ WorkshopVault/
 │   └── verify.ps1                  # 一键验收脚本（清代理、零警告构建、测试、CLI 冒烟、YAML 校验、git diff）
 ├── docs/
 │   ├── INVARIANTS.md               # 模块级架构与实现不变量权威源
-│   ├── KNOWN_ISSUES.md             # 未修复遗留问题（R5F-H01～R5F-M02）与待实机验证项
+│   ├── KNOWN_ISSUES.md             # 遗留问题收口状态（5/5 已归档）、CI 观测附注与待实机验证项
 │   ├── HANDOVER.md                 # 本交接文档
 │   └── AUDIT_LOG.md                # 历次审计中已解决问题的历史台账
-├── .github/workflows/ci.yml        # CI/CD（Windows 构建测试发布 + Linux/macOS CLI 矩阵 + Tag Release）
+├── .github/workflows/ci.yml        # CI/CD（6 目标矩阵：win-x64/win-arm64 + linux-x64/linux-arm64/osx-arm64/osx-x64 + Tag Release）
 ├── notices/                        # 内置许可与上游声明（编译时自动嵌入 exe / Cli）
 │   ├── rimarcho-mit.txt            # 保留原 RimArcho MIT 声明 (Copyright (c) 2026 Touman Lin)
 │   ├── lgpl-2.1.txt / steamkit.txt # SteamKit2 3.5.0 GNU LGPL 2.1
@@ -81,9 +81,11 @@ WorkshopVault/
 │       ├── Program.cs              # 独立 CLI 宿主（拒绝 --gui，嵌入 notices/*）
 │       └── WorkshopVault.Cli.csproj
 └── tests/
-    ├── WorkshopVault.Tests/        # 362 项 Core 单元、环回 HTTP、并发压测与回归测试
+    ├── WorkshopVault.Tests/        # 513 项 Core 单元、环回 HTTP、并发压测与回归测试
     │   ├── CoreRegressionTests.cs  # 旧版 UGC、进度单调性、CM 重试、登录回滚与异步凭据清理回归
-    │   └── PlatformCredentialStoreTests.cs # 135 项跨平台凭据后端、进程、锁及路径测试
+    │   ├── LegacyHardeningRegressionTests.cs # 112 项旧版保留名 HFS+ 可忽略字符与 255 B UTF-8 控制名/代理对回归
+    │   ├── PlatformCredentialStoreTests.cs # 154 项跨平台凭据后端、进程、锁及 macOS APFS/HFS+ 卷探测测试
+    │   └── SessionLeaseRegressionTests.cs # 20 项 SessionLease 前置与跨账号切代零越期发包回归
     ├── WorkshopVault.App.Tests/    # 77 项 CLI、设置、关于元数据/HTTPS 校验、ViewModel 与路由测试
     └── WorkshopVault.Cli.Tests/    # 7 项跨平台 CLI 进程测试（命令、超时清理及终端输入）
         └── CliExecutableSmokeTests.cs
@@ -107,7 +109,7 @@ WorkshopVault/
 ## 4. 构建、测试与发布指南
 
 ### 环境要求
-- **.NET 10 SDK**（当前开发环境为 `10.0.405`）支持 Windows、Linux、macOS 上的 Core 和纯 CLI。完整解决方案、WPF 应用及 App 测试需要 Windows，桌面发布目标为 `win-x64`。
+- **.NET 10 SDK**（当前开发环境为 `10.0.405`）支持 Windows、Linux、macOS 上的 Core 和纯 CLI。完整解决方案、WPF 应用及 App 测试需要 Windows，桌面发布目标为 `win-x64` 与 `win-arm64`。
 - Windows 默认数据目录为 `%LOCALAPPDATA%\WorkshopVault`，Linux 为 `$XDG_DATA_HOME/WorkshopVault`（未设置或非绝对路径时使用 `~/.local/share/WorkshopVault`），macOS 为 `~/Library/Application Support/WorkshopVault`。`settings.json` 固定存放在默认目录，`--data-dir` 只改变缓存、历史与凭据的作用范围。
 - 依赖包：`SteamKit2 3.5.0`、`System.Security.Cryptography.ProtectedData 10.0.0`、`QRCoder 1.9.0`、`xunit`（仅测试项目）。无任何第三方 WPF UI 库依赖。
 
@@ -120,7 +122,7 @@ pwsh -NoProfile -File scripts/verify.ps1
 dotnet build WorkshopVault.sln -c Debug -m:1 -nodeReuse:false -p:TreatWarningsAsErrors=true
 dotnet build WorkshopVault.sln -c Release -m:1 -nodeReuse:false -p:TreatWarningsAsErrors=true
 
-# 2. 清除当前进程的代理变量，运行全部 446 项测试（362 Core + 77 App + 7 CLI）
+# 2. 清除当前进程的代理变量，运行全部 597 项测试（513 Core + 77 App + 7 CLI）
 Remove-Item Env:http_proxy, Env:https_proxy, Env:HTTP_PROXY, Env:HTTPS_PROXY -ErrorAction SilentlyContinue
 dotnet test tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release --no-build
 dotnet test tests/WorkshopVault.App.Tests/WorkshopVault.App.Tests.csproj -c Release --no-build
@@ -131,12 +133,15 @@ dotnet build src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release
 dotnet test tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release
 dotnet test tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release
 
-# 3. 发布单文件自包含 win-x64 -> dist\WorkshopVault.exe（无多余 .pdb）
+# 3. 发布单文件自包含 Windows 二进制 -> dist\WorkshopVault.exe（支持 win-x64 与 win-arm64，无多余 .pdb）
 dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-x64 -o dist
+dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-arm64 -o dist-arm64
 
-# 4. 发布跨平台无 WPF CLI（framework-dependent）
-dotnet publish src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release -r linux-x64 --no-self-contained
-dotnet publish src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release -r osx-arm64 --no-self-contained
+# 4. 发布跨平台无 WPF CLI（framework-dependent，覆盖 4 个 Unix RID）
+dotnet publish src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release -r linux-x64 --no-self-contained -p:DebugType=none -p:DebugSymbols=false
+dotnet publish src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release -r linux-arm64 --no-self-contained -p:DebugType=none -p:DebugSymbols=false
+dotnet publish src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release -r osx-arm64 --no-self-contained -p:DebugType=none -p:DebugSymbols=false
+dotnet publish src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release -r osx-x64 --no-self-contained -p:DebugType=none -p:DebugSymbols=false
 
 # 离线打包提示（如本地 NuGet 缓存的运行包版本为 10.0.15 而非最新补丁版）：
 # dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-x64 --no-restore -p:RuntimeFrameworkVersion=10.0.15 -p:NuGetAudit=false -o dist
@@ -207,11 +212,11 @@ Start-Process $wv -ArgumentList 'login','--username','<user>','--remember','--da
 & $wv status --data-dir $data --json | Out-String
 ```
 
-### 5.2 自动化 CI/CD（已完成）
-- 已新增 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)（提交 `9cfc9e3` + 集成跨平台 CLI 矩阵）：
-  - `build-and-test`（`windows-latest`）：`Debug`/`Release` 构建、分别运行三个测试项目、汇总退出码并上传各自的 TRX、发布单文件 `dist/WorkshopVault.exe`、校验无多余 `.pdb`、冒烟测试 `--version`/`--licenses`（含 13 项合规标记）、生成 `WorkshopVault.exe.sha256` 并上传 artifact。
-  - `build-and-test-cli`（矩阵 `[ubuntu-latest, macos-latest]`）：仅还原/构建/测试跨平台项目（`WorkshopVault.Cli`、`WorkshopVault.Tests`、`WorkshopVault.Cli.Tests`），汇总两个测试项目的退出码并分别上传 TRX，在双平台冒烟测试 `--version`、`--licenses` 与 `status --json`（校验各自原生 `credentialBackend`）。
-  - `release`（仅 tag `v*.*.*`，依赖 `build-and-test` 与 `build-and-test-cli` 均通过）：校验 tag 版本等于 `Directory.Build.props` `<Version>`、复核 SHA-256，使用 `gh` CLI 创建/幂等更新 GitHub Release。
+### 5.2 自动化 CI/CD（已扩展至 6 目标全架构矩阵）
+- [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 已覆盖 Windows、Linux 与 macOS 的 x64/ARM64 全量 6 目标（`win-x64`、`win-arm64`、`linux-x64`、`linux-arm64`、`osx-arm64`、`osx-x64`）：
+  - `build-and-test`（`fail-fast: false` 矩阵：`windows-latest` `win-x64` + `windows-11-arm` `win-arm64`）：`Debug`/`Release` 构建、分别运行全部三套测试并汇总退出码与上传各自 TRX、发布单文件自包含 Windows 二进制、校验无多余 `.pdb` 与 PE COFF Machine 头（`0x8664` / `0xAA64`）、将 `win-arm64` 产物命名为 `WorkshopVault-win-arm64.exe`（保持 `win-x64` 为 `WorkshopVault.exe` 兼容既有发版命名）、冒烟测试 `--version`/`--licenses`（含全部合规标记）、生成 `.sha256` 并上传 artifact。
+  - `build-and-test-cli`（`fail-fast: false` 矩阵：`ubuntu-latest` `linux-x64`、`ubuntu-24.04-arm` `linux-arm64`、`macos-latest` 原生 `osx-arm64` + 交叉发布 `osx-x64`）：还原/构建/测试跨平台项目（`WorkshopVault.Cli`、`WorkshopVault.Tests`、`WorkshopVault.Cli.Tests`）、汇总退出码并上传 TRX、在各原生平台冒烟测试 `--version`、`--licenses` 与 `status --json`（校验各自原生 `credentialBackend`）、发布并校验无 `.pdb`、`+x` 与 ELF（`0x3E`/`0xB7`）或 Mach-O（`0x0100000C`/`0x01000007`）二进制架构头，打包 `.tar.gz` + `.sha256` 并上传 artifact（`osx-x64` 通过 `macos-latest` 交叉发布并用 `dotnet dist-cli-cross/WorkshopVault.Cli.dll --version` 验证，规避即将退役的 Intel macOS runner）。
+  - `release`（仅 tag `v*.*.*`，依赖 `build-and-test` 与 `build-and-test-cli` 均通过）：校验 tag 版本等于 `Directory.Build.props` `<Version>`、下载并核验全部 6 组共 12 个文件及全部 6 个 `sha256sum -c`，使用 `gh` CLI 创建/幂等更新 GitHub Release。
   - 最小权限（顶层 `permissions: {}`）、全部 `checkout` 设置 `persist-credentials: false`、`run:` 块内零 `${{ ... }}` 插值。
 
 ### 5.3 跨平台扩展（已完成代码与构建；真实 Linux/macOS 守护进程实测待 CI/真机）
@@ -239,7 +244,7 @@ Start-Process $wv -ArgumentList 'login','--username','<user>','--remember','--da
 
 ## 7. 2027-01-02 加固里程碑与新一轮交接指南
 
-Round 5 和 Review Rounds 1–4 的全部确认问题均已修复并完成本机门禁复验（Windows Release **446 / 446**，Ubuntu 24.04 WSL Linux `.NET 10.0.16` Core **362 / 362**，Debug/Release 均 0 警告 0 错误）。2027-01-02 追加的最终只读审查（`r5-review-07`）新检出的 5 项边缘边界问题已独立归档于 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md)，按计划留待后续迭代处理。
+Round 5 和 Review Rounds 1–4 的全部确认问题均已修复（阶段基线 Windows Release **446 / 446**，Ubuntu 24.04 WSL Linux `.NET 10.0.16` Core **362 / 362**）。随后 2027-01-02 最终只读审查（`r5-review-07`）新检出的 5 项边缘边界问题也已全部收口修复并归档至 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)（详见下方第 7.7 节），当前本机 Windows Release 全套门禁达到 **597 / 597**（Debug/Release 均 0 警告 0 错误）。
 
 ### 7.1 已完成的审计、修复与架构减法
 针对 `origin/main..49acec8`（2026-12-29 的 6 个提交）已完成 1 轮多代理全量审计（4 × Helium XHigh + 1 × Neon XHigh 复核，检出 29 项缺陷）及 5 轮独立只读审查与修复迭代，改动已完整合入主工作区 `<workspace>`（`HEAD` 仍为 `49acec8`，**35 个已修改跟踪文件及新增的 `AGENTS.md`、`src/WorkshopVault.Core/UnicodeCaseFolding.cs`**，均未暂存/未提交/未推送；原隔离 worktree `<isolated-worktree>` 未删除）：
@@ -321,27 +326,25 @@ Round 5 和 Review Rounds 1–4 的全部确认问题均已修复并完成本机
 | R4-M03 | 真实环回 HTTP 返回含 Latin-1 字节的 ETag 并中断响应。新断点不保存该标签，预置旧记录也会从零重下，无 `Range` 或 `If-Range`。 |
 | R4-L01 | `git diff --check` 通过。逐字节检查 35 个修改过的跟踪文件、`AGENTS.md` 和新增的 Unicode 源文件，37/37 均为 CRLF，无混合行尾。 |
 
-### 7.7 最终只读审查遗留项与下阶段待办（2027-01-02 新交接）
+### 7.7 `r5-review-07` 全部 5 项收口、跨架构 CI 与下阶段待办（2027-01-02 更新）
 
-2027-01-02 最终只读审查（`r5-review-07`，`GPT-6.3-Astra xhigh`）未改代码，仅记录以下 **5 项遗留边界问题**（完整源码位置、离线复现数据与建议 Shift Left 修法均见 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md)）：
+2027-01-02 最终只读审查（`r5-review-07`，`GPT-6.3-Astra xhigh`）检出的 **5 项边界问题现已全部完成 Shift Left 修复并归档**（完整根因与回归细节见 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md) §2.8 与 [`docs/INVARIANTS.md`](./INVARIANTS.md)），同时 CI/Release 矩阵已扩展至 6 目标全架构，本机 Windows Release 全套门禁达到 **597 / 597 通过**（`513 Core + 77 App + 7 CLI`，Debug/Release 均为 0 警告 0 错误）：
 
-| ID | 级别 | 位置 | 摘要（仅记录 / Deferred） |
-| --- | --- | --- | --- |
-| **R5F-H01** | HIGH | `WorkshopVaultClient.cs:435-454,584-600,...` | 公开操作在获取 `SessionLease` 前先请求 `GetDetails`（且 `ResolveManifestAsync` 读全局客户端），挂起续体后切换新账号代次 B 会让原操作流入代次 B。 |
-| **R5F-H02** | HIGH | `LegacyDownloader.cs:399-420`、`OutputNaming.cs:47-88` | 大小写不敏感 **HFS+** 可忽略字符（如 `U+200C`）别名 `.workshopvault-meta.j\u200Cson` / `.w\u200Cv-legacy-42` 可绕过保留文件名检查。 |
-| **R5F-H03** | HIGH | `PlatformCredentialStores.cs:1282-1357` | macOS `pathconf(_PC_CASE_SENSITIVE)` 未区分 APFS 与传统 **HFS+**（HFS+ 区分 `Straße`/`STRASSE`、忽略 `U+200C`），可能导致 HFS+ 卷作用域合并不同目录或分裂等价目录。 |
-| **R5F-M01** | MEDIUM | `PlatformCredentialStores.cs:587-623` | Linux `ForgetMatching` 在默认服务名与 `application` 属性同名时，将 `attribute.application` 视作缺失 `attribute.service` 的替代而放行 `clear`。 |
-| **R5F-M02** | MEDIUM | `LegacyDownloader.cs:63-95,413,479-488` | 多字节 UTF-8（如 76 个中文字符 + `.zip` = 232 B）派生的 `.partial.lock`/`.partial.meta` 达 260 字节，超过 Linux **ext4** 255 字节单段上限。 |
+| ID | 级别 | 位置 | 状态 | 已完成修复与验证摘要 |
+| --- | --- | --- | --- | --- |
+| **R5F-H01** | HIGH | `WorkshopVaultClient.cs`、`VersionResolver.cs` | **已修复** | `EnsureLoggedInAndAcquireSessionAsync` 前置 `SessionLease` 至 `GetDetails` 之前并贯穿所有公开操作与 `VersionResolver`；新增 `SessionLeaseRegressionTests.cs`（20 项回归，断言代次 B 零发包）。 |
+| **R5F-H02** | HIGH | `UnicodeCaseFolding.cs`、`OutputNaming.cs`、`LegacyDownloader.cs` | **已修复** | `FoldForReservedNameComparison` / `IsReservedInternalFileName` 剔除 HFS+/C0/C1/`Default_Ignorable_Code_Point`/`Format`/`Control` 码位，阻断 `.workshopvault-meta.json`/`.wv-` 别名。 |
+| **R5F-H03** | HIGH | `PlatformCredentialStores.cs` | **已修复** | 新增 Darwin 64 位 `statfs`（`statfs`/`statfs$INODE64`）卷类型探测：区分大小写 APFS/HFS+ 仅 NFC、不区分大小写 APFS 完整折叠、不区分大小写 HFS+ 及未知 FS 一律 Fail-Closed（`PlatformCredentialStoreTests.cs` +19 项达 154 项）。 |
+| **R5F-M01** | MEDIUM | `PlatformCredentialStores.cs` | **已修复** | Linux `ForgetMatching` 要求显式匹配 `attribute.service` 与 `attribute.account`，禁止用 `attribute.application` 替代。 |
+| **R5F-M02** | MEDIUM | `OutputNaming.cs`、`LegacyDownloader.cs` | **已修复** | `SanitizeSegment` 按 `Rune` 边界限制 `<= 255` UTF-8 字节且 `maxLength` 切片不切裂 UTF-16 代理对；`BuildPartialFileName` 超限时切换 `.wv-legacy-h-{id}-{sha256}.partial`（`<= 111` B）；`LegacyHardeningRegressionTests.cs`（112 项回归覆盖 H02/M02）。 |
 
 #### 下阶段建议优先顺序
-1. **核验 GitHub Actions CI**：推送 `main` 后检查 `build-and-test`（`windows-latest`）与 `build-and-test-cli`（`ubuntu-latest` / `macos-latest`）全量结果，重点观察原生 macOS APFS 卷检测测试与 Ubuntu 真实环境运行表现。
-2. **修复 5 项遗留问题（按需迭代）**：优先处理 `R5F-H01`（`SessionLease` 前置至 `GetDetails` 之前）、`R5F-M01`（Linux `ForgetMatching` 要求显式 `attribute.service`）与 `R5F-M02`（控制文件名 UTF-8 字节有界化），再按需补齐 HFS+ 规则（`R5F-H02`、`R5F-H03`）。
-3. **实机 / 实网手工验证**：按第 5.1 节清单使用真实 Steam 账号验证登录态（QR / Guard / DPAPI / 私有物品），并在真机验证 macOS Keychain（`security -i`）与 Linux `secret-tool` 守护进程。
-4. **跨架构与移动端扩展（ARM64 / macOS / Android）**：详见下方第 8 节路线图（补齐 `osx-arm64`/`osx-x64`/`linux-arm64`/`win-arm64` CI 与发布产物，及后续 Android 适配）。
-5. **后续发版**：上述验证完成后再打 `v0.1.1` / `v0.2.0` Tag 触发自动 Release。
+1. **核验 6 目标 GitHub Actions CI 与排查 `015cc82` macOS Run #5 偶发失败**：推送 `main` 后核验 `windows-latest`（`win-x64`）、`windows-11-arm`（`win-arm64`）、`ubuntu-latest`（`linux-x64`）、`ubuntu-24.04-arm`（`linux-arm64`）与 `macos-latest`（`osx-arm64` + 交叉 `osx-x64`）全量结果；同时在认证 `gh` 后检查先前 `015cc82` macOS Run #5（Job `164662046968`）Step 6 的失败日志以排除 macOS 测试抖动（详见 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md) §2）。
+2. **实机 / 实网手工验证**：按第 5.1 节清单使用真实 Steam 账号验证登录态（QR / Guard / DPAPI / 私有物品），并在真机验证原生 macOS APFS/HFS+ Keychain（`security -i`）、Linux `secret-tool`（x64/ARM64）与 Windows ARM64 WPF 桌面渲染。
+3. **后续发版与移动端演进**：上述 CI 与实机核验完成后再打 `v0.1.2` / `v0.2.0` Tag 触发 6 目标 12 资产自动 Release；Android 适配路线见下方第 8.3 节。
 
 #### 新对话快速接续提示（可直接复制使用）
-> 请先阅读 `AGENTS.md`、`docs/HANDOVER.md`（第 7 节）与 `docs/KNOWN_ISSUES.md`。当前 `main` 已包含 Round 5 与 Review Rounds 1–4 全部加固修复（Windows Release 446/446 + WSL Core 362/362 全绿）。如需继续加固，请优先按 `AGENTS.md` 的 Shift Left 原则处理 `docs/KNOWN_ISSUES.md` 中记录的 5 项遗留问题（`R5F-H01`～`R5F-M02`），或先核查最新 GitHub Actions CI 在 Windows / Ubuntu / macOS 矩阵上的运行结果。
+> 请先阅读 `AGENTS.md`、`docs/HANDOVER.md`（第 7 节）与 `docs/KNOWN_ISSUES.md`。当前工作区已完成 Round 5、Review Rounds 1–4 及 `r5-review-07` 全部 5 项遗留问题修复（`R5F-H01`～`R5F-M02`），并将 CI/Release 矩阵扩展至 6 目标（`win-x64`/`win-arm64`/`linux-x64`/`linux-arm64`/`osx-arm64`/`osx-x64`），本机 Windows Release 测试 **597/597** 全绿（513 Core + 77 App + 7 CLI）。请先核查最新 6 目标 GitHub Actions CI 运行结果（并认证 `gh` 排查 `015cc82` macOS Run #5 日志），再推进实机验证或后续迭代。
 
 #### Windows 提交前行尾复核命令
 ```powershell
@@ -367,20 +370,19 @@ git status --short
 
 ## 8. 后续平台演进计划（ARM64、macOS 架构与 Android）
 
-### 8.1 当前 macOS 编译架构现状
+### 8.1 当前 macOS 编译架构现状（`osx-arm64` 与 `osx-x64` 已双覆盖）
 - **托管字节码架构无关**：`WorkshopVault.Core` 与 `WorkshopVault.Cli` 均为纯 `net10.0` 托管 IL，不锁死 CPU 架构。
-- **CI 与发布默认偏向 Apple Silicon（`osx-arm64`）**：
-  - `.github/workflows/ci.yml` 的 `build-and-test-cli` 跑在 `macos-latest`（GitHub Actions 默认 **Apple Silicon ARM64**），产出框架依赖的 `WorkshopVault.Cli.dll`，在 Intel Mac 与 Apple Silicon Mac 上安装对应架构的 .NET 10 Runtime 均可原生运行；
-  - 文档默认发布目标为 `-r osx-arm64`（苹果芯片）；若需为 Intel Mac 打包原生 apphost/自包含产物，改为 `-r osx-x64` 即可，无需改动业务代码；
-  - `src/WorkshopVault.Core/Engine/LegacyDownloader.cs` 已同时实现 Darwin ARM64 可变参 ABI（`OpenAtArm64` / `FcntlArm64`）与 Intel x64（`OpenAtNative` / `Fcntl`）两套分派。
-- **待补齐项**：自动 Release 现已同步打包并上传 Windows `win-x64`、Linux `linux-x64` 与 macOS `osx-arm64` 产物及 `.sha256`；后续可按需继续补齐 `osx-x64`、`linux-arm64` 与 `win-arm64` 资产。
+- **CI 与自动 Release 同时产出 Apple Silicon 与 Intel 产物**：
+  - `.github/workflows/ci.yml` 的 `build-and-test-cli` 在 `macos-latest`（Apple Silicon ARM64）上原生构建、测试并发布 `workshopvault-cli-osx-arm64.tar.gz`（校验 Mach-O `0x0100000C`），同时在同一作业内交叉发布 `workshopvault-cli-osx-x64.tar.gz`（校验 Mach-O `0x01000007` 与 `dotnet dist-cli-cross/WorkshopVault.Cli.dll --version`），避免依赖即将退役的 Intel macOS runner；
+  - `src/WorkshopVault.Core/Engine/LegacyDownloader.cs` 与 `src/WorkshopVault.Core/Auth/PlatformCredentialStores.cs` 均已同时实现 Darwin ARM64（`openat`/`fcntl`/`statfs`）与 Intel x64（`openat`/`fcntl`/`statfs$INODE64`）两套 ABI 分派。
+- **自动 Release 6 目标全齐备**：Tag 发版作业现已同步下载、校验 `sha256sum -c` 并上传全部 6 目标共 12 个资产（`WorkshopVault.exe`、`WorkshopVault-win-arm64.exe`、`workshopvault-cli-{linux-x64,linux-arm64,osx-arm64,osx-x64}.tar.gz` 及各自 `.sha256`）。
 
-### 8.2 ARM64 全平台扩展计划
-| 目标 RID | 现状与底层前提 | 后续实施步骤 |
+### 8.2 ARM64 全平台扩展状态
+| 目标 RID | 现状与底层前提 | 剩余验证项 |
 | --- | --- | --- |
-| **`osx-arm64`** | 已在 `macos-latest` CI 编译、测试与冒烟通过；Darwin ARM64 可变参 P/Invoke 已就绪。 | 补充 Release 自动打包上传与真机 APFS / Keychain 实测。 |
-| **`linux-arm64`** | `LegacyDownloader.cs` 已区分 Linux ARM/ARM64 与 x86_64 的 `O_NOFOLLOW`（`0x8000` vs `0x20000`）和 `O_DIRECTORY`（`0x4000` vs `0x10000`）；`ZstdSharp.Port` 为纯 C# 无原生库依赖。 | 在 CI 矩阵增补 `ubuntu-24.04-arm`（或 ARM64 容器），验证 `dotnet publish -r linux-arm64`、全套 Core/CLI 测试与真实 `secret-tool`。 |
-| **`win-arm64`** | .NET 10 原生支持 WPF on ARM64；Win32 P/Invoke 均使用标准句柄/结构体，无 x64 偏移假设。 | 增加 `dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-arm64` 产物，并在 Windows ARM64 真机或 `windows-11-arm` runner 核验 WPF 渲染与单文件启动。 |
+| **`osx-arm64` / `osx-x64`** | CI 矩阵已配置 `macos-latest` 原生测试与发布 `osx-arm64` 并交叉发布 `osx-x64`（含 Mach-O 架构头校验与 Release 上传）；Darwin ARM64/x64 `openat`/`fcntl`/`statfs` ABI 分派已就绪。 | 推送后核验 GitHub Actions CI 绿灯（含排查 `015cc82` Run #5 偶发失败）及真机 APFS/HFS+ Keychain 实测。 |
+| **`linux-arm64`** | `LegacyDownloader.cs` 已区分 Linux ARM/ARM64 与 x86_64 的 `O_NOFOLLOW`（`0x8000` vs `0x20000`）和 `O_DIRECTORY`（`0x4000` vs `0x10000`）；`ZstdSharp.Port` 为纯 C# 无原生库依赖。CI 矩阵已增补 `ubuntu-24.04-arm` 原生构建、全套 Core/CLI 测试、ELF `0xB7` 校验与 Release 上传。 | 推送后核验 `ubuntu-24.04-arm` CI 绿灯及真机 `secret-tool` 守护进程实测。 |
+| **`win-arm64`** | .NET 10 原生支持 WPF on ARM64；Win32 P/Invoke 均使用标准句柄/结构体，无 x64 偏移假设。CI 矩阵已增补 `windows-11-arm` 原生构建、三套全量测试、单文件发布、PE `0xAA64` 校验、CLI 冒烟与 `WorkshopVault-win-arm64.exe` Release 上传。 | 推送后核验 `windows-11-arm` CI 绿灯及 Windows ARM64 真机 WPF 桌面渲染核验。 |
 
 ### 8.3 Android 平台演进计划
 核心下载与历史引擎（`WorkshopVault.Core`，纯 `net10.0`）可直接复用，但因桌面 UI 基于 Windows 专属 WPF，完整落地 Android 需完成以下 4 项工作：

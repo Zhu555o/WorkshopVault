@@ -18,6 +18,7 @@ public static class LegacyDownloader
     private const int MaxSubRangeRequests = 128;
     private const int MetadataVersion = 3;
     private const int MaxMetadataBytes = 4096;
+    private const int MaxControlSuffixUtf8Bytes = 5; // ".meta" and ".lock"
 
     private static readonly JsonSerializerOptions MetadataJson = new()
     {
@@ -61,9 +62,10 @@ public static class LegacyDownloader
             throw NetworkError("Refusing non-HTTPS legacy Workshop download URL.");
 
         var fileName = ResolveFileName(suggestedFileName, uri, publishedFileId);
-        var partial = $".wv-legacy-{publishedFileId}-{fileName}.partial";
+        var partial = BuildPartialFileName(publishedFileId, fileName);
         var stage = resume ? partial : $".wv-legacy-{publishedFileId}-{Guid.NewGuid():N}.tmp";
         var meta = partial + ".meta";
+        var lockFile = partial + ".lock";
         var originalHash = UrlDigest(uri);
         var timer = Stopwatch.StartNew();
         long lastReport = -1, reused = 0, position = 0;
@@ -86,8 +88,8 @@ public static class LegacyDownloader
         {
             ct.ThrowIfCancellationRequested();
             using var directory = DownloadDirectory.Open(destinationDirectory);
-            directory.CheckFile(partial + ".lock");
-            using var lease = resume ? await directory.LockAsync(partial + ".lock", openLock, ct).ConfigureAwait(false) : null;
+            directory.CheckFile(lockFile);
+            using var lease = resume ? await directory.LockAsync(lockFile, openLock, ct).ConfigureAwait(false) : null;
             directory.CheckFile(fileName);
             directory.CheckFile(partial);
             directory.CheckFile(meta);
@@ -396,7 +398,19 @@ public static class LegacyDownloader
             ? new Representation(meta.EffectiveUrlSha256, validator, meta.ExpectedTotalLength) : null;
     }
 
-    private static string ResolveFileName(string? suggested, Uri uri, ulong publishedFileId)
+    internal static string BuildPartialFileName(ulong publishedFileId, string fileName)
+    {
+        var natural = $".wv-legacy-{publishedFileId}-{fileName}.partial";
+        if (Encoding.UTF8.GetByteCount(natural) + MaxControlSuffixUtf8Bytes <= OutputNaming.MaxSegmentUtf8Bytes)
+            return natural;
+
+        // Distinct "-h-" namespace prevents collisions with natural names while bounding
+        // .partial / .partial.meta / .partial.lock well below the 255 UTF-8 byte ext4 limit.
+        var digest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(fileName)));
+        return $".wv-legacy-h-{publishedFileId}-{digest}.partial";
+    }
+
+    internal static string ResolveFileName(string? suggested, Uri uri, ulong publishedFileId)
     {
         var candidate = suggested;
         if (!string.IsNullOrWhiteSpace(candidate))
@@ -411,12 +425,7 @@ public static class LegacyDownloader
 
         var fallback = $"item-{publishedFileId}.bin";
         var name = OutputNaming.SanitizeSegment(candidate, fallback, maxLength: 100);
-        // Only the comparison key is compatibility folded. Preserve the output spelling.
-        string key;
-        try { key = UnicodeCaseFolding.Fold(name, NormalizationForm.FormKD); }
-        catch (ArgumentException) { return fallback; } // Invalid UTF-16, including a split surrogate at the limit.
-        return key == WorkshopMetadataSidecarStore.FileName || key.StartsWith(".wv-", StringComparison.Ordinal)
-            ? fallback : name;
+        return OutputNaming.IsReservedInternalFileName(name) ? fallback : name;
     }
 
     // Keep the directory and staging file open for the entire attempt. On Windows pin

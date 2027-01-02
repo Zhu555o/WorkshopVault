@@ -66,7 +66,7 @@ public sealed class PlatformCredentialStoreTests : IDisposable
         Assert.NotNull(ss.LockPath);
 
         var mac = CredentialStoreFactory.CreateForPlatform(isWindows: false, isLinux: false, isMacOs: true, dataDir,
-            macCaseSensitivity: _ => (0, 0));
+            macCaseSensitivity: _ => (0, 0), macFileSystemType: _ => "apfs");
         var mk = Assert.IsType<MacKeychainCredentialStore>(mac);
         Assert.Equal(MacKeychainCredentialStore.DefaultServiceName, mk.ServiceName);
         var linuxOtherCase = Assert.IsType<SecretServiceCredentialStore>(
@@ -99,7 +99,7 @@ public sealed class PlatformCredentialStoreTests : IDisposable
                     probes.Add(dir);
                     Assert.True(Directory.Exists(dir));
                     return (sensitive ? 1 : 0, 0);
-                }));
+                }, macFileSystemType: _ => "apfs"));
             Assert.Equal("Profiles", Path.GetFileName(probes[^1]));
             var scope = Path.Combine(probes[^1], profile, "accounts", "steam-login-v1.dpapi");
             Assert.Equal(ExpectedMacKey(scope, !sensitive), store.AccountKey);
@@ -131,7 +131,7 @@ public sealed class PlatformCredentialStoreTests : IDisposable
             : new(44, "", "errSecItemNotFound"));
         MacKeychainCredentialStore Mac(string path) => Assert.IsType<MacKeychainCredentialStore>(
             CredentialStoreFactory.CreateForPlatform(false, false, true, _root.FullName, path, runner,
-                macCaseSensitivity: _ => (sensitive ? 1 : 0, 0)));
+                macCaseSensitivity: _ => (sensitive ? 1 : 0, 0), macFileSystemType: _ => "apfs"));
         SecretServiceCredentialStore Linux(string path) => Assert.IsType<SecretServiceCredentialStore>(
             CredentialStoreFactory.CreateForPlatform(false, true, false, _root.FullName, path));
 
@@ -156,7 +156,7 @@ public sealed class PlatformCredentialStoreTests : IDisposable
     {
         MacKeychainCredentialStore Open(string name, bool sensitive) => Assert.IsType<MacKeychainCredentialStore>(
             CredentialStoreFactory.CreateForPlatform(false, false, true, Path.Combine(_root.FullName, name),
-                macCaseSensitivity: _ => (sensitive ? 1 : 0, 0)));
+                macCaseSensitivity: _ => (sensitive ? 1 : 0, 0), macFileSystemType: _ => "apfs"));
 
         var scope = Open(first, false);
         foreach (var alternate in new[] { second, third })
@@ -177,7 +177,7 @@ public sealed class PlatformCredentialStoreTests : IDisposable
     {
         string Key(string name) => Assert.IsType<MacKeychainCredentialStore>(
             CredentialStoreFactory.CreateForPlatform(false, false, true, Path.Combine(_root.FullName, name),
-                macCaseSensitivity: _ => (0, 0))).AccountKey;
+                macCaseSensitivity: _ => (0, 0), macFileSystemType: _ => "apfs")).AccountKey;
 
         Assert.Equal(Key("\u212A"), Key("k"));
         Assert.Equal(Key("\u0130"), Key("i\u0307"));
@@ -195,7 +195,7 @@ public sealed class PlatformCredentialStoreTests : IDisposable
         var runner = KeychainWithEntries(entries, denied);
         MacKeychainCredentialStore Open(string name) => Assert.IsType<MacKeychainCredentialStore>(
             CredentialStoreFactory.CreateForPlatform(false, false, true, Path.Combine(_root.FullName, name),
-                processRunner: runner, macCaseSensitivity: _ => (0, 0)));
+                processRunner: runner, macCaseSensitivity: _ => (0, 0), macFileSystemType: _ => "apfs"));
 
         var old = new CredentialRecord("prior", "old-token");
         var next = new CredentialRecord("current", "new-token");
@@ -231,8 +231,9 @@ public sealed class PlatformCredentialStoreTests : IDisposable
     {
         var runner = new FakeProcessRunner((_, _, _) => throw new InvalidOperationException());
         var store = CredentialStoreFactory.CreateForPlatform(false, false, true, _root.FullName,
-            processRunner: runner, macCaseSensitivity: dir =>
-                Path.GetFileName(dir) == _root.Name ? (value, error) : (1, 0));
+            processRunner: runner,
+            macCaseSensitivity: dir => Path.GetFileName(dir) == _root.Name ? (value, error) : (1, 0),
+            macFileSystemType: _ => "apfs");
         Assert.Null(store.Load());
         Assert.Throws<WorkshopException>(() => CredentialStoreFactory.VerifyRememberAvailable(store));
         Assert.Throws<WorkshopException>(() => store.Save(new("alice", "token")));
@@ -250,7 +251,8 @@ public sealed class PlatformCredentialStoreTests : IDisposable
         MacKeychainCredentialStore Open(string path) => Assert.IsType<MacKeychainCredentialStore>(
             CredentialStoreFactory.CreateForPlatform(false, false, true, path,
                 macCaseSensitivity: dir => Path.GetFileName(dir) is "DiskA" or "DiskB" ? (0, 0) : (1, 0),
-                macLinkTarget: dir => Path.GetFileName(dir) switch { "Work" => first, "work" => second, _ => null }));
+                macLinkTarget: dir => Path.GetFileName(dir) switch { "Work" => first, "work" => second, _ => null },
+                macFileSystemType: _ => "apfs"));
 
         var work = Open(upper);
         var other = Open(lower);
@@ -275,7 +277,7 @@ public sealed class PlatformCredentialStoreTests : IDisposable
                 {
                     if (Path.GetFileName(dir) == _root.Name) physicalParent = dir;
                     return Path.GetFileName(dir) is "Volume" or "volume" ? (0, 0) : (1, 0);
-                }));
+                }, macFileSystemType: _ => "apfs"));
         }
 
         var first = Open("Volume", "Work");
@@ -305,7 +307,8 @@ public sealed class PlatformCredentialStoreTests : IDisposable
                 "dangling" => Path.Combine(_root.FullName, "missing"),
                 "loop" => path,
                 _ => null
-            });
+            },
+            macFileSystemType: _ => "apfs");
         Assert.IsType<UnsupportedCredentialStore>(store);
         Assert.Throws<WorkshopException>(() => CredentialStoreFactory.VerifyRememberAvailable(store));
         Assert.Throws<WorkshopException>(() => store.Forget());
@@ -319,7 +322,8 @@ public sealed class PlatformCredentialStoreTests : IDisposable
         var link = Path.Combine(_root.FullName, "link");
         Directory.CreateSymbolicLink(link, "target");
         ICredentialStore Open(string path) =>
-            CredentialStoreFactory.CreateForPlatform(false, false, true, path, macCaseSensitivity: _ => (1, 0));
+            CredentialStoreFactory.CreateForPlatform(false, false, true, path,
+                macCaseSensitivity: _ => (1, 0), macFileSystemType: _ => "apfs");
         var direct = Assert.IsType<MacKeychainCredentialStore>(Open(target));
         var alias = Assert.IsType<MacKeychainCredentialStore>(Open(link));
         Assert.Equal((direct.AccountKey, direct.LockPath), (alias.AccountKey, alias.LockPath));
@@ -327,10 +331,169 @@ public sealed class PlatformCredentialStoreTests : IDisposable
         Assert.IsType<UnsupportedCredentialStore>(Open(link));
     }
 
+    [Theory]
+    [InlineData("apfs")]
+    [InlineData("hfs")]
+    public void MacScope_CaseSensitiveApfsAndHfs_UseNfcOnlyAndPreserveCaseAndIgnorables(string fsType)
+    {
+        MacKeychainCredentialStore Open(string name) => Assert.IsType<MacKeychainCredentialStore>(
+            CredentialStoreFactory.CreateForPlatform(false, false, true, Path.Combine(_root.FullName, name),
+                macCaseSensitivity: _ => (1, 0), macFileSystemType: _ => fsType));
+
+        // Canonical NFC/NFD equivalents share a key and lock on both case-sensitive APFS and HFS+.
+        var composed = Open("caf\u00e9");
+        var decomposed = Open("cafe\u0301");
+        Assert.Equal(composed.AccountKey, decomposed.AccountKey);
+        Assert.Equal(composed.LockPath, decomposed.LockPath);
+
+        // Case differences, sharp-s, and HFS+ ignorable characters remain distinct on case-sensitive volumes.
+        Assert.NotEqual(Open("Work").AccountKey, Open("work").AccountKey);
+        Assert.NotEqual(Open("Stra\u00DFe").AccountKey, Open("STRASSE").AccountKey);
+        Assert.NotEqual(Open("Ab").AccountKey, Open("A\u200Cb").AccountKey);
+    }
+
+    [Theory]
+    [InlineData(0, "hfs")]
+    [InlineData(0, "HFS")]
+    [InlineData(0, "exfat")]
+    [InlineData(1, "exfat")]
+    [InlineData(0, "msdos")]
+    [InlineData(0, "smbfs")]
+    [InlineData(1, "smbfs")]
+    [InlineData(1, "nfs")]
+    [InlineData(0, "fusefs")]
+    [InlineData(0, "")]
+    [InlineData(1, "")]
+    [InlineData(0, null)]
+    [InlineData(1, null)]
+    public void MacScope_UnsupportedOrFailedFileSystemProbe_FailsClosedWithoutTouchingKeychain(int sensitivity, string? fsType)
+    {
+        var mountDir = _root.CreateSubdirectory("MountedVolume").FullName;
+        var runner = new FakeProcessRunner((_, _, _) => throw new InvalidOperationException());
+        var store = CredentialStoreFactory.CreateForPlatform(false, false, true, mountDir,
+            processRunner: runner,
+            macCaseSensitivity: dir => Path.GetFileName(dir) == "MountedVolume" ? (sensitivity, 0) : (0, 0),
+            macFileSystemType: dir => Path.GetFileName(dir) == "MountedVolume" ? fsType : "apfs");
+
+        var unsupported = Assert.IsType<UnsupportedCredentialStore>(store);
+        Assert.Null(unsupported.Load());
+        Assert.False(unsupported.HasSavedLogin());
+        Assert.False(unsupported.ForgetMatching(new("alice", "token")));
+        Assert.Equal(WorkshopErrorKind.PlatformNotSupported,
+            Assert.Throws<WorkshopException>(() => CredentialStoreFactory.VerifyRememberAvailable(unsupported)).Kind);
+        Assert.Equal(WorkshopErrorKind.PlatformNotSupported,
+            Assert.Throws<WorkshopException>(() => unsupported.Save(new("alice", "token"))).Kind);
+        Assert.Equal(WorkshopErrorKind.PlatformNotSupported,
+            Assert.Throws<WorkshopException>(() => unsupported.Forget()).Kind);
+        Assert.Empty(runner.Calls);
+    }
+
+    [Fact]
+    public void MacScope_CrossVolumeSymlinks_BetweenApfsAndHfs_FollowTargetVolumeSemantics()
+    {
+        var apfsVol = _root.CreateSubdirectory("ApfsVol").FullName;
+        var hfsSensitiveVol = _root.CreateSubdirectory("HfsSensitive").FullName;
+        var hfsInsensitiveVol = _root.CreateSubdirectory("HfsInsensitive").FullName;
+
+        var apfsTarget = Directory.CreateDirectory(Path.Combine(apfsVol, "Target")).FullName;
+        var hfsSensitiveTarget = Directory.CreateDirectory(Path.Combine(hfsSensitiveVol, "Target")).FullName;
+        var hfsInsensitiveTarget = Directory.CreateDirectory(Path.Combine(hfsInsensitiveVol, "Target")).FullName;
+
+        var linkOnApfsToHfsSensitive = Directory.CreateDirectory(Path.Combine(apfsVol, "LinkToHfsSens")).FullName;
+        var linkOnHfsSensitiveToApfs = Directory.CreateDirectory(Path.Combine(hfsSensitiveVol, "LinkToApfs")).FullName;
+        var linkOnApfsToHfsInsensitive = Directory.CreateDirectory(Path.Combine(apfsVol, "LinkToHfsInsens")).FullName;
+        var linkOnHfsInsensitiveToApfs = Directory.CreateDirectory(Path.Combine(hfsInsensitiveVol, "LinkToApfsFromInsens")).FullName;
+
+        (long Value, int Error) CaseProbe(string dir)
+        {
+            var full = Path.GetFullPath(dir);
+            if (full.StartsWith(hfsSensitiveVol, StringComparison.Ordinal)) return (1, 0);
+            if (full.StartsWith(hfsInsensitiveVol, StringComparison.Ordinal)) return (0, 0);
+            return (0, 0);
+        }
+
+        string? FsProbe(string dir)
+        {
+            var full = Path.GetFullPath(dir);
+            if (full.StartsWith(hfsSensitiveVol, StringComparison.Ordinal)) return "hfs";
+            if (full.StartsWith(hfsInsensitiveVol, StringComparison.Ordinal)) return "hfs";
+            return "apfs";
+        }
+
+        string? LinkProbe(string dir) => Path.GetFileName(dir) switch
+        {
+            "LinkToHfsSens" => hfsSensitiveTarget,
+            "LinkToApfs" => apfsTarget,
+            "LinkToHfsInsens" => hfsInsensitiveTarget,
+            "LinkToApfsFromInsens" => apfsTarget,
+            _ => null
+        };
+
+        ICredentialStore Open(string path) => CredentialStoreFactory.CreateForPlatform(
+            false, false, true, path,
+            macCaseSensitivity: CaseProbe,
+            macLinkTarget: LinkProbe,
+            macFileSystemType: FsProbe);
+
+        // APFS (case-insensitive) -> HFS+ (case-sensitive): adopts target case-sensitive NFC-only rules.
+        var viaApfsWork = Assert.IsType<MacKeychainCredentialStore>(Open(Path.Combine(linkOnApfsToHfsSensitive, "Work")));
+        var viaApfsLower = Assert.IsType<MacKeychainCredentialStore>(Open(Path.Combine(linkOnApfsToHfsSensitive, "work")));
+        var directHfsWork = Assert.IsType<MacKeychainCredentialStore>(Open(Path.Combine(hfsSensitiveTarget, "Work")));
+        Assert.Equal((directHfsWork.AccountKey, directHfsWork.LockPath), (viaApfsWork.AccountKey, viaApfsWork.LockPath));
+        Assert.NotEqual(viaApfsWork.AccountKey, viaApfsLower.AccountKey);
+        Assert.NotEqual(
+            Assert.IsType<MacKeychainCredentialStore>(Open(Path.Combine(linkOnApfsToHfsSensitive, "Stra\u00DFe"))).AccountKey,
+            Assert.IsType<MacKeychainCredentialStore>(Open(Path.Combine(linkOnApfsToHfsSensitive, "STRASSE"))).AccountKey);
+        Assert.Equal(
+            Assert.IsType<MacKeychainCredentialStore>(Open(Path.Combine(linkOnApfsToHfsSensitive, "caf\u00e9"))).AccountKey,
+            Assert.IsType<MacKeychainCredentialStore>(Open(Path.Combine(linkOnApfsToHfsSensitive, "cafe\u0301"))).AccountKey);
+
+        // HFS+ (case-sensitive) -> APFS (case-insensitive): adopts target APFS full case-folding rules.
+        var viaHfsSharpS = Assert.IsType<MacKeychainCredentialStore>(Open(Path.Combine(linkOnHfsSensitiveToApfs, "Stra\u00DFe")));
+        var viaHfsStrasse = Assert.IsType<MacKeychainCredentialStore>(Open(Path.Combine(linkOnHfsSensitiveToApfs, "STRASSE")));
+        var directApfsSharpS = Assert.IsType<MacKeychainCredentialStore>(Open(Path.Combine(apfsTarget, "Stra\u00DFe")));
+        Assert.Equal((directApfsSharpS.AccountKey, directApfsSharpS.LockPath), (viaHfsSharpS.AccountKey, viaHfsSharpS.LockPath));
+        Assert.Equal((viaHfsSharpS.AccountKey, viaHfsSharpS.LockPath), (viaHfsStrasse.AccountKey, viaHfsStrasse.LockPath));
+
+        // APFS -> HFS+ (case-insensitive) fails closed.
+        var toLegacyHfs = Assert.IsType<UnsupportedCredentialStore>(Open(Path.Combine(linkOnApfsToHfsInsensitive, "Work")));
+        Assert.Throws<WorkshopException>(() => toLegacyHfs.Forget());
+
+        // HFS+ (case-insensitive) -> APFS fails closed while traversing the unsupported volume.
+        var fromLegacyHfs = Assert.IsType<UnsupportedCredentialStore>(Open(Path.Combine(linkOnHfsInsensitiveToApfs, "Work")));
+        Assert.Throws<WorkshopException>(() => fromLegacyHfs.Forget());
+    }
+
+    [Fact]
+    public void MacScope_ExtractNullTerminatedAscii_ValidatesStatFsTypeNameBuffer()
+    {
+        var apfs = new byte[16];
+        Encoding.ASCII.GetBytes("apfs", apfs);
+        Assert.Equal("apfs", CredentialStoreFactory.ExtractNullTerminatedAscii(apfs));
+
+        var hfs = new byte[16];
+        Encoding.ASCII.GetBytes("hfs", hfs);
+        Assert.Equal("hfs", CredentialStoreFactory.ExtractNullTerminatedAscii(hfs));
+
+        var maxLen = new byte[16];
+        Encoding.ASCII.GetBytes("abcdefghijklmno", maxLen);
+        Assert.Equal("abcdefghijklmno", CredentialStoreFactory.ExtractNullTerminatedAscii(maxLen));
+
+        // Missing NUL terminator, empty buffer, or non-printable bytes fail closed.
+        Assert.Null(CredentialStoreFactory.ExtractNullTerminatedAscii(Encoding.ASCII.GetBytes("0123456789abcdef")));
+        Assert.Null(CredentialStoreFactory.ExtractNullTerminatedAscii(new byte[16]));
+        Assert.Null(CredentialStoreFactory.ExtractNullTerminatedAscii([(byte)'a', 0x7F, 0]));
+        Assert.Null(CredentialStoreFactory.ExtractNullTerminatedAscii([(byte)'a', 0x01, 0]));
+    }
+
     [Fact]
     public void MacScope_NativeProbeAgreesWithTemporaryVolume()
     {
         if (!OperatingSystem.IsMacOS()) return;
+        var fsType = CredentialStoreFactory.MacFileSystemType(_root.FullName);
+        Assert.False(string.IsNullOrWhiteSpace(fsType));
+        Assert.Equal("apfs", fsType, StringComparer.OrdinalIgnoreCase);
+
         var path = Directory.CreateDirectory(Path.Combine(_root.FullName, "Work")).FullName;
         var other = Path.Combine(_root.FullName, "work");
         var first = Assert.IsType<MacKeychainCredentialStore>(CredentialStoreFactory.CreateDefault(path));
@@ -341,6 +504,12 @@ public sealed class PlatformCredentialStoreTests : IDisposable
             Assert.Throws<WorkshopException>(() => CredentialPayloadCodec.AcquireLock(second.LockPath));
         else
             CredentialPayloadCodec.AcquireLock(second.LockPath)!.Dispose();
+
+        var sharpS = Directory.CreateDirectory(Path.Combine(_root.FullName, "Stra\u00DFe")).FullName;
+        var strasse = Path.Combine(_root.FullName, "STRASSE");
+        var firstSharp = Assert.IsType<MacKeychainCredentialStore>(CredentialStoreFactory.CreateDefault(sharpS));
+        var secondSharp = Assert.IsType<MacKeychainCredentialStore>(CredentialStoreFactory.CreateDefault(strasse));
+        Assert.Equal(Directory.Exists(strasse), firstSharp.AccountKey == secondSharp.AccountKey);
     }
 
     [Fact]
@@ -1080,21 +1249,46 @@ public sealed class PlatformCredentialStoreTests : IDisposable
     }
 
     [Theory]
-    [InlineData("WorkshopVault", "attribute.application = WorkshopVault")]
-    [InlineData("TestService", "attribute.service = TestService")]
-    public void SecretService_MatchingServiceAndAccountIdentifyOneEntry(string service, string serviceField)
+    [InlineData("WorkshopVault")]
+    [InlineData("TestService")]
+    public void SecretService_MatchingServiceAndAccountIdentifyOneEntry(string service)
     {
         var expected = new CredentialRecord("alice", "revoked");
-        var runner = new FakeProcessRunner((_, args, _) => args[0] switch
+        var metadata = $"[/42]\nattribute.service = {service}\nattribute.account = test-account\n";
+        foreach (var stderr in new[] { true, false })
         {
-            "lookup" => new(0, JsonSerializer.Serialize(expected), ""),
-            "search" => new(0, "", $"[/42]\n{serviceField}\nattribute.account = test-account\n"),
-            "clear" => new(0, "", ""),
-            _ => throw new InvalidOperationException()
-        });
-        var store = new SecretServiceCredentialStore(service, "test-account", processRunner: runner);
-        Assert.True(store.ForgetMatching(expected));
-        Assert.Equal(["lookup", "search", "clear"], runner.Calls.Select(call => call.Arguments[0]));
+            var runner = new FakeProcessRunner((_, args, _) => args[0] switch
+            {
+                "lookup" => new(0, JsonSerializer.Serialize(expected), ""),
+                "search" => stderr ? new(0, "", metadata) : new(0, metadata, ""),
+                "clear" => new(0, "", ""),
+                _ => throw new InvalidOperationException()
+            });
+            var store = new SecretServiceCredentialStore(service, "test-account", processRunner: runner);
+            Assert.True(store.ForgetMatching(expected));
+            Assert.Equal(["lookup", "search", "clear"], runner.Calls.Select(call => call.Arguments[0]));
+        }
+    }
+
+    [Theory]
+    [InlineData("[/42]\nattribute.application = WorkshopVault\nattribute.account = test-account\n")]
+    [InlineData("attribute.application = WorkshopVault\nattribute.account = test-account\n")]
+    public void SecretService_MissingServiceAttributeNeverAuthorizesMatchingClearEvenForDefaultService(string metadata)
+    {
+        var expected = new CredentialRecord("alice", "revoked");
+        foreach (var stderr in new[] { true, false })
+        {
+            var runner = new FakeProcessRunner((_, args, _) => args[0] switch
+            {
+                "lookup" => new(0, JsonSerializer.Serialize(expected), ""),
+                "search" => stderr ? new(0, "", metadata) : new(0, metadata, ""),
+                "clear" => throw new InvalidOperationException("clear must not be called without explicit attribute.service"),
+                _ => throw new InvalidOperationException()
+            });
+            var store = new SecretServiceCredentialStore("WorkshopVault", "test-account", processRunner: runner);
+            Assert.Equal(WorkshopErrorKind.IoError, Assert.Throws<WorkshopException>(() => store.ForgetMatching(expected)).Kind);
+            Assert.Equal(["lookup", "search"], runner.Calls.Select(call => call.Arguments[0]));
+        }
     }
 
     [Fact]
@@ -1199,7 +1393,7 @@ public sealed class PlatformCredentialStoreTests : IDisposable
         });
         var store = Assert.IsType<MacKeychainCredentialStore>(
             CredentialStoreFactory.CreateForPlatform(false, false, true, _root.FullName, scope, runner,
-                macCaseSensitivity: _ => (0, 0)));
+                macCaseSensitivity: _ => (0, 0), macFileSystemType: _ => "apfs"));
         Assert.NotEqual(oldKey, store.AccountKey);
         Assert.Equal("old", store.Load()?.RefreshToken);
         failLookup = true;
@@ -1251,7 +1445,8 @@ public sealed class PlatformCredentialStoreTests : IDisposable
         MacKeychainCredentialStore Open(string path) => Assert.IsType<MacKeychainCredentialStore>(
             CredentialStoreFactory.CreateForPlatform(false, false, true, path, processRunner: runner,
                 macCaseSensitivity: _ => (0, 0),
-                macLinkTarget: dir => Path.GetFileName(dir) is "AliasA" or "AliasB" ? target : null));
+                macLinkTarget: dir => Path.GetFileName(dir) is "AliasA" or "AliasB" ? target : null,
+                macFileSystemType: _ => "apfs"));
 
         var work = Open(first);
         var other = Open(second);
@@ -1315,7 +1510,7 @@ public sealed class PlatformCredentialStoreTests : IDisposable
         var runner = KeychainWithEntries(entries, denied);
         MacKeychainCredentialStore Open(string path) => Assert.IsType<MacKeychainCredentialStore>(
             CredentialStoreFactory.CreateForPlatform(false, false, true, path, processRunner: runner,
-                macCaseSensitivity: _ => (1, 0)));
+                macCaseSensitivity: _ => (1, 0), macFileSystemType: _ => "apfs"));
 
         var alias = Open(link);
         var legacy = alias.LegacyAccountKey!;
@@ -1359,7 +1554,8 @@ public sealed class PlatformCredentialStoreTests : IDisposable
         });
         MacKeychainCredentialStore Open(string path) => Assert.IsType<MacKeychainCredentialStore>(
             CredentialStoreFactory.CreateForPlatform(false, false, true, path, processRunner: runner,
-                macCaseSensitivity: _ => (1, 0), macLinkTarget: dir => Path.GetFileName(dir) == "alias" ? target : null));
+                macCaseSensitivity: _ => (1, 0), macLinkTarget: dir => Path.GetFileName(dir) == "alias" ? target : null,
+                macFileSystemType: _ => "apfs"));
 
         var revoked = new CredentialRecord("alice", "revoked");
         var exact = Open(target);
@@ -1399,7 +1595,8 @@ public sealed class PlatformCredentialStoreTests : IDisposable
                     if (Path.GetFileName(dir) == "target") physicalTarget = dir;
                     return (1, 0);
                 },
-                macLinkTarget: dir => Path.GetFileName(dir) is "AliasA" or "AliasB" ? target : null));
+                macLinkTarget: dir => Path.GetFileName(dir) is "AliasA" or "AliasB" ? target : null,
+                macFileSystemType: _ => "apfs"));
         var first = Open(_root.CreateSubdirectory("AliasA").FullName);
         var second = Open(_root.CreateSubdirectory("AliasB").FullName);
         var exact = Open(physicalTarget!);
@@ -1727,7 +1924,7 @@ public sealed class PlatformCredentialStoreTests : IDisposable
 
         var store = Assert.IsType<MacKeychainCredentialStore>(
             CredentialStoreFactory.CreateForPlatform(false, false, true, _root.FullName, scope, runner,
-                macCaseSensitivity: _ => (0, 0)));
+                macCaseSensitivity: _ => (0, 0), macFileSystemType: _ => "apfs"));
         Assert.Equal(legacyKey, store.LegacyAccountKey);
 
         // Load() must NOT treat a mixed exit-44 operational failure as absence and resurrect the legacy key.

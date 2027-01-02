@@ -1,86 +1,42 @@
-# WorkshopVault 未修复遗留问题与待验证边界（`docs/KNOWN_ISSUES.md`）
+# WorkshopVault 遗留问题台账与待验证边界（`docs/KNOWN_ISSUES.md`）
 
-> **更新日期**：2027-01-02 | **来源**：最终只读审查（`r5-review-07`，`GPT-6.3-Astra xhigh`）及跨平台实机验证盘点
+> **更新日期**：2027-01-02 | **状态**：`r5-review-07` 全部 5 项代码审查遗留问题均已修复并归档；当前仅保留待实机/实网手工验证边界与 1 项待确认的 CI 日志观测记录。
 >
-> 本文档**仅追踪尚未修复的已知遗留问题与待实机验证项**。历次审计中**已修复并配回归测试**的问题归档在 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)。
+> 历次审计中**已修复并配回归测试**的完整技术细节归档在 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)。
 
 ---
 
-## 1. 未修复遗留问题总览（`r5-review-07`，共 5 项）
+## 1. `r5-review-07` 遗留问题收口状态（5 / 5 已修复并归档）
 
-以下 5 项均由无上下文只读审查代理基于源码、上游规范或离线内存复现独立确认，按计划延后至后续迭代处理：
+此前记录的 5 项 `r5-review-07` 边界问题均已完成 Shift Left 根因修复并补充回归测试（详见 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md) §2.8 与 [`docs/INVARIANTS.md`](./INVARIANTS.md)）：
 
-| ID | 级别 | 位置 | 摘要 | 建议优先顺序 |
+| ID | 级别 | 位置 | 状态 | 修复摘要与回归测试 |
 | :--- | :--- | :--- | :--- | :--- |
-| **R5F-H01** | HIGH | `WorkshopVaultClient.cs:435-454,584-600,...` | 公开操作在获取 `SessionLease` 前先请求 `GetDetails`（且 `ResolveManifestAsync` 读全局客户端），挂起续体后切换新账号代次 B 会让原操作流入代次 B。 | P1 |
-| **R5F-M01** | MEDIUM | `PlatformCredentialStores.cs:587-623` | Linux `ForgetMatching` 在默认服务名与 `application` 属性同名时，将 `attribute.application` 视作缺失 `attribute.service` 的替代而放行 `clear`。 | P1 |
-| **R5F-M02** | MEDIUM | `LegacyDownloader.cs:63-95,413,479-488` | 多字节 UTF-8（如 76 个中文字符 + `.zip` = 232 B）派生的 `.partial.lock`/`.partial.meta` 达 260 字节，超过 Linux **ext4** 255 字节单段上限。 | P1 |
-| **R5F-H02** | HIGH | `LegacyDownloader.cs:399-420`、`OutputNaming.cs:47-88` | 大小写不敏感 **HFS+** 可忽略字符（如 `U+200C`）别名 `.workshopvault-meta.j\u200Cson` / `.w\u200Cv-legacy-42` 可绕过保留文件名检查。 | P2（HFS+ 专项） |
-| **R5F-H03** | HIGH | `PlatformCredentialStores.cs:1282-1357` | macOS `pathconf(_PC_CASE_SENSITIVE)` 未区分 APFS 与传统 **HFS+**（HFS+ 区分 `Straße`/`STRASSE`、忽略 `U+200C`），可能导致 HFS+ 卷作用域合并不同目录或分裂等价目录。 | P2（HFS+ 专项） |
+| **R5F-H01** | HIGH | `WorkshopVaultClient.cs`、`Engine/VersionResolver.cs` | **已修复（已归档）** | `EnsureLoggedInAndAcquireSessionAsync` 将 `SessionLease` 前置至 `GetDetails` 之前并贯穿全部公开 Steam 操作与 `VersionResolver`；新增 `SessionLeaseRegressionTests.cs`（20 项回归，断言代次 B 零发包）。 |
+| **R5F-H02** | HIGH | `UnicodeCaseFolding.cs`、`OutputNaming.cs`、`Engine/LegacyDownloader.cs` | **已修复（已归档）** | `FoldForReservedNameComparison` / `IsReservedInternalFileName` 剔除 HFS+/C0/C1/`Default_Ignorable_Code_Point`/`Format`/`Control` 码位并拦截 `.workshopvault-meta.json`、`.wv-` 及空/`.`/`..` 别名。 |
+| **R5F-H03** | HIGH | `Auth/PlatformCredentialStores.cs` | **已修复（已归档）** | 新增 Darwin 64 位 `statfs`（`statfs` / `statfs$INODE64`）卷类型探测：区分大小写 APFS/HFS+ 仅 NFC、不区分大小写 APFS 完整折叠、不区分大小写 HFS+ 与未知文件系统一律 Fail-Closed。 |
+| **R5F-M01** | MEDIUM | `Auth/PlatformCredentialStores.cs` | **已修复（已归档）** | Linux `ForgetMatching`（`requireUnique`）强制要求显式匹配的 `attribute.service` 与 `attribute.account`，禁止以 `attribute.application` 替代。 |
+| **R5F-M02** | MEDIUM | `OutputNaming.cs`、`Engine/LegacyDownloader.cs` | **已修复（已归档）** | `SanitizeSegment` 按 `Rune` 边界限制 `<= 255` UTF-8 字节且 `maxLength` 切片不切裂 UTF-16 代理对；`BuildPartialFileName` 在自然控制名将超 255 字节时切换至 `.wv-legacy-h-{id}-{sha256}.partial`（`<= 111` B）；`LegacyHardeningRegressionTests.cs`（112 项回归覆盖 H02/M02）。 |
+
+当前**无未修复的代码审查已知缺陷**。
 
 ---
 
-## 2. 遗留问题详情与建议修法
+## 2. CI 观测附注（待认证 `gh` 核查日志）
 
-### 2.1 `[HIGH] R5F-H01` — 公开 Steam 操作在获取 `SessionLease` 前可跨认证代次切换会话
-
-- **状态**：未修复（Deferred）
-- **位置**：`src/WorkshopVault.Core/WorkshopVaultClient.cs:435-454,584-600,617-629,677-685,751-776,1327-1338,2083-2084`
-- **根因与复现证据**：
-  - 多个公开操作先请求物品详情（`GetDetails`），之后再获取传输租约（`SessionLease`）；此外 `ResolveManifestAsync` 直接从可变全局客户端获取历史服务。
-  - 审查使用现有离线传输、内存同步上下文与 SteamKit 出站计数器复现：在代次 A 完成私有物品 `GetDetails` 后挂起续体，切换登录为另一账号的代次 B，再恢复原操作，结果代次 B 均收到了 1 条属于原操作的出站请求（覆盖 `Verify historical revision`、`Verify current revision`、`Compare manifests`、`Resolve manifest`、`Download historical revision` 全部 5 条路径，调用栈落到 `VersionResolver.cs:38` 或 `WorkshopVaultClient.cs:1244`）。
-- **建议 Shift Left 修法**：
-  - 在请求 `GetDetails` 之前即获取操作级 `SessionLease`，并将该租约贯穿详情查询、权限校验、历史解析（`VersionResolver`）与 Depot 下载/对比全链路；补充“挂起 `GetDetails` 续体后切换代次 B”回归测试，断言代次 B 后续出站计数为 0。
-
-### 2.2 `[HIGH] R5F-H02` — 大小写不敏感 HFS+ 可忽略字符别名可绕过旧版保留文件名检查
-
-- **状态**：未修复（Deferred）
-- **位置**：`src/WorkshopVault.Core/Engine/LegacyDownloader.cs:399-420,562-574`、`src/WorkshopVault.Core/OutputNaming.cs:47-88`
-- **根因与复现证据**：
-  - 当前保留文件名检查使用 NFKD + Unicode 17.0 C+F 折叠，已覆盖 Kelvin `K`（`U+212A`）、长 `ſ`（`U+017F`）与全角前缀，但未覆盖 Apple 大小写不敏感 **HFS+** 比较表中的可忽略字符（例如零宽非连接符 `U+200C`）。
-  - 直接探针确认 `.workshopvault-meta.j\u200Cson` 与 `.w\u200Cv-legacy-42` 在建议名与 URL 尾段解析中均原样保留；按 Apple 公开的 HFS+ `UCStringCompareData.h` / `FastUnicodeCompare` 规则，`U+200C` 映射为 0 并被跳过，在上述文件系统上等价于 `.workshopvault-meta.json` 和 `.wv-legacy-42`，非续传发布时的 `renameat` 可能覆盖现有侧车文件。
-- **建议 Shift Left 修法**：
-  - 在保留名比较键中纳入 HFS+ 可忽略字符（格式控制字符/默认可忽略字符）剔除策略，继续保持普通文件名输出原拼写不变，并补齐侧车与活动控制文件保护回归测试。
-
-### 2.3 `[HIGH] R5F-H03` — macOS HFS+ 与 APFS 比较规则差异可导致凭据作用域误合并或分裂
-
-- **状态**：未修复（Deferred）
-- **位置**：`src/WorkshopVault.Core/Auth/PlatformCredentialStores.cs:1282-1287,1313-1323,1355-1357,736-738,782-785`
-- **根因与复现证据**：
-  - `pathconf(_PC_CASE_SENSITIVE)` 仅区分大小写敏感与不敏感，无法区分具体卷文件系统是 APFS 还是传统 HFS+（大小写不敏感 HFS+ 同样返回 `0`）。
-  - 对照 Apple TN1150 与 `hfs_vnops.c` 规范存在两处规则分歧：
-    1. HFS+ 区分 `Straße` 与 `STRASSE`，但当前 APFS 规则将二者折叠为相同的 `v2` 键与标记（两个不同目录可能共享凭据）；
-    2. HFS+ 将 `Ab` 与 `A\u200Cb` 视作等价，但当前规则生成不同 `v2` 键与迁移标记（同一目录不同拼写可能看到不同迁移状态）。
-- **建议 Shift Left 修法**：
-  - 在 macOS 物理路径探测中识别文件系统类型（例如 `statfs.f_fstypename` 区分 `apfs` 与 `hfs`），保留 APFS 的完整 Unicode 折叠策略，并对尚未实现精确等价规则的文件系统采取 Fail-Closed 或专用 HFS+ 折叠表。
-
-### 2.4 `[MEDIUM] R5F-M01` — Linux `ForgetMatching` 在默认服务名下可接受缺失 `attribute.service` 的元数据块
-
-- **状态**：未修复（Deferred）
-- **位置**：`src/WorkshopVault.Core/Auth/PlatformCredentialStores.cs:587-602,616-623,644-651`、`tests/WorkshopVault.Tests/PlatformCredentialStoreTests.cs:1082-1098`
-- **根因与复现证据**：
-  - 默认服务名与 `ApplicationAttribute` 同为 `WorkshopVault`，`PlatformCredentialStores.cs:600-601` 将 `attribute.application = WorkshopVault` 作为缺失 `attribute.service` 时的替代依据；现有正例单测（`1083` 行）亦放行了仅含 `attribute.application` 与 `attribute.account` 的元数据块。
-  - 独立调用已编译实现复现：仅提供 `attribute.application = WorkshopVault` 和 `attribute.account = test-account`（缺失 `attribute.service`）时，`ForgetMatching` 返回 `true` 并执行了 `lookup → search → clear`（无论元数据位于 `stderr` 还是 `stdout`）。
-- **建议 Shift Left 修法**：
-  - 要求 `ForgetMatching` 的唯一性元数据块显式同时包含匹配的 `attribute.service` 与 `attribute.account`（将当前默认服务仅含 `application` 的正例测试转为拒绝回归），同时保留显式 `Forget()` 的超大密文清理路径。
-
-### 2.5 `[MEDIUM] R5F-M02` — 旧版下载派生控制文件名在多字节 UTF-8 下可能超过 ext4 255 字节单段上限
-
-- **状态**：未修复（Deferred）
-- **位置**：`src/WorkshopVault.Core/Engine/LegacyDownloader.cs:63-66,88-95,413,479-488`
-- **根因与复现证据**：
-  - `OutputNaming.SanitizeSegment` 按字符数（`maxLength = 100`）而非 UTF-8 字节数截断。对于物品 `945`，76 个中文字符加 `.zip` 经清理后原样保留：
-    - 最终文件名：`232` UTF-8 字节
-    - `.partial`：`255` UTF-8 字节
-    - `.partial.lock` / `.partial.meta`：**`260` UTF-8 字节**
-  - Linux ext4 单个文件名组件上限为 `255` 字节（超出返回 `ENAMETOOLONG` → .NET `PathTooLongException`），且新增的锁路径检查在禁用续传时也会触发。
-- **建议 Shift Left 修法**：
-  - 对派生的 `.partial` / `.partial.meta` / `.partial.lock` / `.tmp` 控制文件名按 UTF-8 字节上限有界化（超长时采用确定性摘要命名，避免截断碰撞），保持合法最终文件名不变，并补充边界字节数双模式（续传/非续传）回归测试。
+- **观测到的 `015cc82` macOS CI Run #5 偶发失败（待查日志）**：
+  - **Run / Job**：GitHub Actions Run #5（[`53173919575`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53173919575)，提交 `015cc82`，分支 `main`）中 `Build, Test & Publish CLI (osx-arm64)`（`macos-latest`，Job [`164662046968`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53173919575/job/164662046968)）在 Step 6 `Run cross-platform tests (Release)` 以退出码 `1` 失败（同次运行中 `windows-latest` 与 `ubuntu-latest` 均成功）。
+  - **上下文判断**：`015cc82` 仅修改文档、`.gitattributes` 与 `scripts/verify.ps1`（零 `src/` 与 `tests/` 源码改动），而前序提交 `b4978ec` 在 20 分钟前的 Run #3（`main`）与 Run #4（`v0.1.1`）两次均在 `macos-latest` 上全量通过，大概率为 macOS runner 上的偶发测试抖动（flake）。
+  - **待办核查**：未认证 GitHub REST API 无法下载原始日志或 TRX 压缩包（返回 HTTP `403`）。在重新登录 GitHub CLI（`gh auth login` 或重连插件认证）后执行以下命令核查具体失败用例，并结合本次合入后的新 CI 矩阵复验：
+    ```powershell
+    gh run view 53173919575 --job 164662046968 --log-failed
+    ```
 
 ---
 
 ## 3. 待实机 / 实网验证边界
 
-- 原生 macOS（APFS / HFS+）卷探测与真实 macOS Keychain（`security -i`）交互；
-- 真实 Linux Secret Service 守护进程（`secret-tool`）与 ext4 文件系统实测；
+- 原生 macOS（APFS / HFS+）卷 `statfs` + `pathconf` 探测与真实 macOS Keychain（`security -i`）交互；
+- 真实 Linux Secret Service 守护进程（`secret-tool`）与 ext4 文件系统实测（x64 与 `linux-arm64`）；
+- 原生 Windows ARM64（`win-arm64`）WPF 桌面渲染与单文件启动核验（除 `windows-11-arm` CI 冒烟外）；
 - 真实 Steam 账号登录态（QR / Steam Guard / DPAPI / 私有物品 / 跨账号切换）端到端实网验证（手工验证命令见 [`docs/HANDOVER.md`](./HANDOVER.md) 第 5.1 节）。

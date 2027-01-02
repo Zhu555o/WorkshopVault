@@ -1,8 +1,8 @@
 # WorkshopVault 历次审计与已修复台账（Audit & Resolved Remediation Log）
 
-> **更新日期**：2027-01-02 | **归档范围**：`v0.1.0` 实网 E2E 至 Round 5 & Review Rounds 1–4 全部已修复项
+> **更新日期**：2027-01-02 | **归档范围**：`v0.1.0` 实网 E2E 至 Round 5、Review Rounds 1–4 及 `r5-review-07`（`R5F-H01`～`R5F-M02`）全部已修复项与跨架构 CI 扩展
 >
-> **文档分工**：本文档**仅归档已解决并配有回归测试的历史审计问题**。尚未修复的遗留边界问题（`R5F-H01`～`R5F-M02`）与待实机验证项已独立维护于 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md)。
+> **文档分工**：本文档**仅归档已解决并配有回归测试的历史审计问题**。待实机/实网验证项与 CI 观测附注维护于 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md)。
 
 ---
 
@@ -17,7 +17,8 @@
 | Review Round 2 + 修复（`r5-review-03` → `r5-fix-03`） | 2026-12-31 | 独立只读复审 + 6 项确认缺陷（`D01`～`D06`）+ 沙箱符号链接兼容 | 全部修复（+16 回归用例；WSL Core 304/304） | 374（304 Core + 63 App + 7 CLI） |
 | Review Round 3 + 修复（`r5-review-05` → `r5-fix-04`） | 2027-01-01 | 独立只读复审 + 7 项确认缺陷（`F01`～`F07`） | 全部修复（+31 回归用例；WSL Core 332/332） | 405（332 Core + 66 App + 7 CLI） |
 | Review Round 4 + 修复（`r5-review-06` → `r5-fix-06`） | 2027-01-01～2027-01-02 | 独立只读复审 + 7 项确认缺陷（`R4-H01`～`R4-L01`） | 全部修复（+41 回归用例；WSL Core 362/362；37/37 CRLF） | **446**（362 Core + 77 App + 7 CLI） |
-| **最终只读审查（`r5-review-07`，仅记录）** | **2027-01-02** | **全量工作区最终独立核验** | **确认此前全部修复通过；新检出 5 项遗留问题已独立归档至 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md)** | **446**（零修改） |
+| 最终只读审查（`r5-review-07`） | 2027-01-02（提交 `015cc82`） | 全量工作区独立核验 | 确认此前全部修复通过；新检出 5 项边界问题（`R5F-H01`～`R5F-M02`） | 446（零修改） |
+| **`r5-review-07` 收口修复 + 跨架构 CI 扩展** | **2027-01-02** | **5 项遗留问题全量收口 + 6 目标 CI/Release 矩阵** | **全部 5 项修复（+151 回归用例）；扩展 `win-arm64` / `linux-arm64` / `osx-x64` CI 与发版** | **597**（513 Core + 77 App + 7 CLI） |
 
 ---
 
@@ -101,18 +102,28 @@
 | **R4-M03** | MEDIUM | `StrongTag` 放行 Latin-1（`0x80..0xFF`，如 `"é"`），.NET `SocketsHttpHandler` 在后续 `If-Range` 序列化时抛 `HttpRequestException` 永久卡死续传。 | 在共享 `StrongTag` 校验中将强标签限制为可序列化 ASCII（`0x21..0x7E` 且排除 `"`）；补真实环回 HTTP 中断与预置旧断点干净重启回归。 |
 | **R4-L01** | LOW | 新增 `AGENTS.md` 为 LF，与其余 35 个跟踪文件的 CRLF 行尾不一致。 | 统一转为 CRLF，逐字节复核全部 37 个修改/新增文件均为纯 CRLF 且 `git diff --check` 为空。 |
 
+### 2.8 `r5-review-07` 全部 5 项修复与跨架构 CI 扩展（测试 `446 → 597`，2027-01-02）
+
+| ID | 级别 | 根因 | Shift Left 修复与回归覆盖 |
+| --- | --- | --- | --- |
+| **R5F-H01** | HIGH | 多个公开操作在获取 `SessionLease` 前先发 `GetDetails`，且 `ResolveManifestAsync`/历史调用读可变全局 `_steamClient` / `_isAnonymous`，挂起续体并切换代次 B 后原操作会向代次 B 发出请求。 | 新增 `EnsureLoggedInAndAcquireSessionAsync` 将操作级 `SessionLease` 前置至 `GetDetails` 之前并贯穿全部公开操作；移除全局 `CreatePublishedFileService()` 改挂 `SessionHandle`（每次调用经 `GetHandler` 核验 `EnsureCurrent()`）；`EnsureItemAccessible` 静态化绑定 `session.IsAnonymous`；`VersionResolver.ReadPageAsync(Func<PublishedFile>, ...)` 分页前检取消并解析租约绑定服务；`GetDepotContextAsync`、`ExecuteDepotJobsAsync` 与 `DownloadLegacyItemAsync` 前均核验 `EnsureCurrent()`。新增 [`SessionLeaseRegressionTests.cs`](../tests/WorkshopVault.Tests/SessionLeaseRegressionTests.cs) **20 项**离线确定性回归覆盖全部 12 条 `GetDetails` 后切代路径、>100 项批处理分块边界、多页历史第 2 页边界、匿名切登录防提权（`RequiresLogin`）、热缓存 Fail-Closed、断连无重连与同代正向对照，断言代次 B 出站发包数为 0。 |
+| **R5F-H02** | HIGH | 保留文件名检查仅做 NFKD + Unicode 17.0 C+F 折叠，未剔除大小写不敏感 HFS+ `UCStringCompareData.h` / `FastUnicodeCompare` 可忽略码位（如 `U+200C`），导致 `.workshopvault-meta.j\u200Cson`、`.w\u200Cv-legacy-42` 可绕过检查。 | 在 [`UnicodeCaseFolding.cs`](../src/WorkshopVault.Core/UnicodeCaseFolding.cs) 新增 `IsIgnorable(Rune)` 与 `FoldForReservedNameComparison(string)`（NFKD + 剔除 HFS+/C0/C1/Unicode 17.0 `Default_Ignorable_Code_Point`/`Format`/`Control` + C+F 折叠 + NFC），在 [`OutputNaming.cs`](../src/WorkshopVault.Core/OutputNaming.cs) 新增 `IsReservedInternalFileName` 拦截 `.workshopvault-meta.json`、`.wv-` 前缀及剔除后为空/`.`/`..` 的名称并接入 `LegacyDownloader.ResolveFileName`，保持普通文件名原拼写不变。 |
+| **R5F-H03** | HIGH | macOS `pathconf(_PC_CASE_SENSITIVE)` 无法区分 APFS 与传统 HFS+，在大小写不敏感 HFS+ 卷上将按 APFS 折叠规则处理，可能误合并 `Straße`/`STRASSE` 或分裂 `U+200C` 别名。 | 在 [`PlatformCredentialStores.cs`](../src/WorkshopVault.Core/Auth/PlatformCredentialStores.cs) 新增 Darwin 64 位 `statfs` 探测（`osx-arm64` `statfs`、`osx-x64` `statfs$INODE64`；2,168 B `__DARWIN_STRUCT_STATFS64`，偏移 72 读取 `f_fstypename`，有限 `EINTR` 重试与严格 ASCII 校验）及可注入 `macFileSystemType` 测试缝：区分大小写 APFS/HFS+ 仅 NFC、不区分大小写 APFS 维持 NFD+C+F+NFC、不区分大小写 HFS+ 及任何未知/探测失败文件系统一律 Fail-Closed（`UnsupportedCredentialStore { ScopeUnavailable = true }`，零 Keychain 调用）。补全双敏感度、跨卷符号链接 4 方向、缓冲区校验及原生 macOS APFS 探测回归（`PlatformCredentialStoreTests.cs` 净增 **+19** 项，达 **154** 项）。 |
+| **R5F-M01** | MEDIUM | Linux `ForgetMatching` 在默认服务名与 `ApplicationAttribute` 同为 `WorkshopVault` 时，将 `attribute.application` 视作缺失 `attribute.service` 的替代而放行 `clear`。 | `SecretServiceCredentialStore.CountSearchItems` 在 `requireUnique` 模式下强制要求显式同时存在匹配的 `attribute.service` 与 `attribute.account`（禁止 `attribute.application` 替代），保留显式 `Forget()` 超大密文/损坏清理路径；补全 `stderr`/`stdout`（含/不含路径头）拒绝回归，断言 `IoError` 且零 `clear` 调用。 |
+| **R5F-M02** | MEDIUM | `OutputNaming.SanitizeSegment` 仅按字符数截断，多字节 UTF-8（如 76 个中文字符 + `.zip` = 232 B）派生的 `.partial.lock`/`.partial.meta` 达 260 B，超出 Linux ext4 255 字节单段上限。 | `OutputNaming.SanitizeSegment` 新增按 `Rune` 边界的 255 UTF-8 字节硬上限并在 `maxLength` 切片前避免切裂 UTF-16 代理对；`LegacyDownloader.BuildPartialFileName` 在自然控制名将超过 255 UTF-8 字节时确定性切换至 `.wv-legacy-h-{publishedFileId}-{sha256lower}.partial`（`<= 111` ASCII 字节），保持合法 `<= 255` B 最终文件名不变。[`LegacyHardeningRegressionTests.cs`](../tests/WorkshopVault.Tests/LegacyHardeningRegressionTests.cs) 新增 **112 项**回归覆盖 R5F-H02 与 R5F-M02（含 232/253/255 B 续传/非续传环回下载、中断续传确定性、前缀防碰撞与 UTF-16/UTF-8 代理对边界）。 |
+| **CI-XARCH** | ENH | 现有 CI 与自动 Release 仅覆盖 `win-x64`、`linux-x64`、`osx-arm64` 三个目标，缺少 ARM64 与 Intel macOS 覆盖。 | 扩展 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 为 6 目标矩阵：`windows-latest`（`win-x64`）+ `windows-11-arm`（`win-arm64`，PE Machine `0x8664`/`0xAA64` 校验）、`ubuntu-latest`（`linux-x64`）+ `ubuntu-24.04-arm`（`linux-arm64`，ELF `0x3E`/`0xB7` 校验）、`macos-latest`（原生 `osx-arm64` + 交叉发布 `osx-x64`，Mach-O `0x0100000C`/`0x01000007` 校验）；`release` 作业校验并上传全部 6 组共 12 个产物（含 `.sha256`）。保持顶层 `permissions: {}`、`persist-credentials: false` 与零 `run:` 插值，通过 PyYAML 严格重复键校验。 |
+
 ---
 
-## 3. 最终复核通过记录与附注（2027-01-02 `r5-review-07`）
+## 3. 最新全量门禁复核通过记录（2027-01-02）
 
 ### 已通过复核项
-- 专项复核：`R4-H01`（控制台替代句柄跨槽归属与回滚，21/21 无落盘测试通过）、`R4-M03`（强 ETag 93 个合法 ASCII 字符穷举校验通过）、`R4-L01`（37/37 文件纯 CRLF 与 `git diff --check` 通过）、Unicode 17.0 1,585 条 C+F 映射 0 差异及 `notices/sources.txt` 归属正确、Release PDB 76 份源码哈希 0 偏差。
-- **构建**：`dotnet build WorkshopVault.sln -c Debug -m:1 -nodeReuse:false` 与 `-c Release` 均为 **0 警告、0 错误**。
-- **Windows Release 全套测试（无代理）**：**446 / 446 通过**（`WorkshopVault.Tests` **362** + `WorkshopVault.App.Tests` **77** + `WorkshopVault.Cli.Tests` **7**，0 失败、0 跳过）。
-- **Ubuntu 24.04 WSL Core（Linux x64 `.NET 10.0.16`）**：**362 / 362 通过**。
-- **CLI 合规与 CI**：`--licenses` 含全部 **13 / 13** 合规标记且 `stderr` 为空、`--gui` 返回退出码 `2`、[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 通过 PyYAML 严格解析（拒绝重复键）。
+- **构建**：`dotnet build WorkshopVault.sln -c Debug -m:1 -nodeReuse:false -p:TreatWarningsAsErrors=true` 与 `-c Release` 均为 **0 警告、0 错误**。
+- **Windows Release 全套测试（无代理）**：**597 / 597 通过**（`WorkshopVault.Tests` **513** + `WorkshopVault.App.Tests` **77** + `WorkshopVault.Cli.Tests` **7**，0 失败、0 跳过；较 `015cc82` 基线 446 项净增 **+151** 项）。
+- **CLI 合规、CI YAML 与行尾门禁**：`scripts/verify.ps1` 全套通过（`--version` 精确匹配 `Directory.Build.props`、`--licenses` 含全部合规标记且 `stderr` 为空、`--gui` 返回退出码 `2`、[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 通过 PyYAML 严格重复键校验、`git diff --check` 与逐字节纯 CRLF 校验全部通过）。
+- **历史专项复核保留**：`R4-H01`（控制台替代句柄跨槽归属 21/21）、`R4-M03`（强 ETag 93 个合法 ASCII 字符穷举）、Unicode 17.0 1,585 条 C+F 映射 0 差异及 `notices/sources.txt` 归属正确。
 
 ### 非缺陷附注
 - **控制台初始化前置失败**：在尚未分配任何替代句柄前若首次恢复重定向流失败，仍会调用一次 `FreeConsole()`（`CliRunnerTests.cs:700-730` 显式断言）；该分支不存在自建替代句柄，已验证的替代句柄保留不变量适用于已分配的替代句柄集合。
 
-> 尚未修复的 5 项遗留问题与待实机验证项见 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md)。
+> 待实机/实网手工验证边界与观测到的 `015cc82` macOS CI Run #5 偶发失败附注见 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md)。

@@ -109,7 +109,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             _cdn = new Client(Steam);
         }
 
-        private void EnsureCurrent()
+        internal void EnsureCurrent()
         {
             lock (_owner._sessionSync)
             {
@@ -125,9 +125,16 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             return Steam.GetHandler<T>()!;
         }
 
+        public PublishedFile CreatePublishedFileService() =>
+            GetHandler<SteamUnifiedMessages>().CreateService<PublishedFile>();
+
         public Task<(IReadOnlyList<WorkshopRevision>, uint)> ReadHistoryPageAsync(ulong id, uint offset, CancellationToken ct) =>
-            VersionResolver.ReadPageAsync(GetHandler<SteamUnifiedMessages>().CreateService<PublishedFile>(),
-                id, offset, VersionResolver.MaxPageCount, _owner._options.RequestTimeout, IsAnonymous, ct);
+            ReadHistoryPageAsync(id, offset, VersionResolver.MaxPageCount, ct);
+
+        public Task<(IReadOnlyList<WorkshopRevision>, uint)> ReadHistoryPageAsync(ulong id, uint offset, uint count, CancellationToken ct) =>
+            VersionResolver.ReadPageAsync(
+                CreatePublishedFileService,
+                id, offset, count, _owner._options.RequestTimeout, IsAnonymous, ct);
 
         public Client CdnClient
         {
@@ -418,7 +425,14 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
     public async Task<WorkshopItemDetails> GetDetailsAsync(ulong publishedFileId, CancellationToken ct = default)
     {
         EnsureValidId(publishedFileId, nameof(publishedFileId));
-        var list = await GetDetailsBatchAsync([publishedFileId], includeChildren: true, ct);
+        using var lease = await EnsureLoggedInAndAcquireSessionAsync(ct);
+        return await GetDetailsAsync(lease.Session, publishedFileId, ct);
+    }
+
+    private async Task<WorkshopItemDetails> GetDetailsAsync(SessionHandle session, ulong publishedFileId, CancellationToken ct)
+    {
+        EnsureValidId(publishedFileId, nameof(publishedFileId));
+        var list = await GetDetailsBatchAsync(session, [publishedFileId], includeChildren: true, ct);
         if (!list.TryGetValue(publishedFileId, out var details))
             throw new WorkshopException(
                 WorkshopErrorKind.NotFound,
@@ -432,23 +446,37 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         bool includeChildren = false,
         CancellationToken ct = default)
     {
-        await EnsureLoggedInAsync(ct);
+        var uniqueIds = ValidateUniqueIds(publishedFileIds);
+        using var lease = await EnsureLoggedInAndAcquireSessionAsync(ct);
+        return await GetDetailsBatchAsync(lease.Session, uniqueIds, includeChildren, ct);
+    }
+
+    private static ulong[] ValidateUniqueIds(IReadOnlyCollection<ulong> publishedFileIds)
+    {
         var uniqueIds = publishedFileIds.Where(WorkshopUrlParser.IsValidId).Distinct().ToArray();
         if (uniqueIds.Length == 0)
             throw new WorkshopException(WorkshopErrorKind.InvalidArgument, "At least one valid Workshop ID is required.");
+        return uniqueIds;
+    }
 
-        var service = CreatePublishedFileService();
+    private async Task<IReadOnlyDictionary<ulong, WorkshopItemDetails>> GetDetailsBatchAsync(
+        SessionHandle session,
+        ulong[] uniqueIds,
+        bool includeChildren,
+        CancellationToken ct)
+    {
         var results = new Dictionary<ulong, WorkshopItemDetails>(uniqueIds.Length);
 
         foreach (var batch in uniqueIds.Chunk(100))
         {
             ct.ThrowIfCancellationRequested();
+            var service = session.CreatePublishedFileService();
             var request = new CPublishedFile_GetDetails_Request { includechildren = includeChildren, includetags = true };
             request.publishedfileids.AddRange(batch);
 
             var response = await service.GetDetails(request).ToTask().WaitAsync(_options.RequestTimeout, ct);
             if (response.Result != EResult.OK)
-                throw WorkshopException.FromSteamResult(response.Result, "PublishedFile.GetDetails", isAnonymous: _isAnonymous);
+                throw WorkshopException.FromSteamResult(response.Result, "PublishedFile.GetDetails", isAnonymous: session.IsAnonymous);
 
             foreach (var d in response.Body.publishedfiledetails)
                 results[d.publishedfileid] = MapDetails(d);
@@ -462,19 +490,25 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         bool includeItemDetails = true,
         CancellationToken ct = default)
     {
-        var details = await GetDetailsAsync(collectionId, ct);
-        ValidateCollectionDetails(details);
+        EnsureValidId(collectionId, nameof(collectionId));
+        using var lease = await EnsureLoggedInAndAcquireSessionAsync(ct);
+        var session = lease.Session;
+        var details = await GetDetailsAsync(session, collectionId, ct);
+        ValidateCollectionDetails(details, session.IsAnonymous);
 
         IReadOnlyDictionary<ulong, WorkshopItemDetails> map = new Dictionary<ulong, WorkshopItemDetails>();
         if (includeItemDetails && details.Children.Count > 0)
-            map = await GetDetailsBatchAsync(details.Children, includeChildren: false, ct);
+            map = await GetDetailsBatchAsync(session, ValidateUniqueIds(details.Children), includeChildren: false, ct);
 
-        return BuildCollectionDetails(details, map);
+        return BuildCollectionDetails(details, map, session.IsAnonymous);
     }
 
-    internal void ValidateCollectionDetails(WorkshopItemDetails details)
+    internal void ValidateCollectionDetails(WorkshopItemDetails details) =>
+        ValidateCollectionDetails(details, IsCurrentlyAnonymous());
+
+    private static void ValidateCollectionDetails(WorkshopItemDetails details, bool isAnonymous)
     {
-        EnsureItemAccessible(details);
+        EnsureItemAccessible(details, isAnonymous);
         if (!details.IsCollection && details.Children.Count == 0)
         {
             throw new WorkshopException(
@@ -486,9 +520,15 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
 
     internal CollectionDetails BuildCollectionDetails(
         WorkshopItemDetails details,
-        IReadOnlyDictionary<ulong, WorkshopItemDetails> childMap)
+        IReadOnlyDictionary<ulong, WorkshopItemDetails> childMap) =>
+        BuildCollectionDetails(details, childMap, IsCurrentlyAnonymous());
+
+    private static CollectionDetails BuildCollectionDetails(
+        WorkshopItemDetails details,
+        IReadOnlyDictionary<ulong, WorkshopItemDetails> childMap,
+        bool isAnonymous)
     {
-        ValidateCollectionDetails(details);
+        ValidateCollectionDetails(details, isAnonymous);
         var childItems = details.Children
             .Where(id => childMap.TryGetValue(id, out var child) && child.ResultCode == (int)EResult.OK)
             .Select(id => childMap[id])
@@ -514,11 +554,12 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         uint count = HistoryCache.DefaultPageSize,
         CancellationToken ct = default)
     {
-        var details = await GetDetailsAsync(publishedFileId, ct);
-        EnsureItemAccessible(details);
-        var service = CreatePublishedFileService();
-        var (rows, total) = await VersionResolver.ReadPageAsync(
-            service, publishedFileId, offset, count, _options.RequestTimeout, _isAnonymous, ct);
+        EnsureValidId(publishedFileId, nameof(publishedFileId));
+        using var lease = await EnsureLoggedInAndAcquireSessionAsync(ct);
+        var session = lease.Session;
+        var details = await GetDetailsAsync(session, publishedFileId, ct);
+        EnsureItemAccessible(details, session.IsAnonymous);
+        var (rows, total) = await session.ReadHistoryPageAsync(publishedFileId, offset, count, ct);
 
         var marked = MarkCurrent(rows, details.HContentFile);
         uint? next = offset + (uint)marked.Count < total ? offset + (uint)marked.Count : null;
@@ -550,20 +591,19 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                 return cached;
         }
 
-        var details = await GetDetailsAsync(publishedFileId, ct);
-        EnsureItemAccessible(details);
-        var service = CreatePublishedFileService();
+        using var lease = await EnsureLoggedInAndAcquireSessionAsync(ct);
+        var session = lease.Session;
+        var details = await GetDetailsAsync(session, publishedFileId, ct);
+        EnsureItemAccessible(details, session.IsAnonymous);
 
         return await _historyCache.UpdateIncrementalAsync(
             publishedFileId,
             details.HContentFile,
             details.TimeUpdated,
-            (offset, count, token) => VersionResolver.ReadPageAsync(
-                service, publishedFileId, offset, count, _options.RequestTimeout, _isAnonymous, token),
+            (offset, count, token) => session.ReadHistoryPageAsync(publishedFileId, offset, count, token),
             token => VersionResolver.FetchAllAsync(
                 publishedFileId,
-                (off, cnt, t) => VersionResolver.ReadPageAsync(
-                    service, publishedFileId, off, cnt, _options.RequestTimeout, _isAnonymous, t),
+                (off, cnt, t) => session.ReadHistoryPageAsync(publishedFileId, off, cnt, t),
                 VersionResolver.MaxPageCount,
                 _options.MaxHistoryEntries,
                 progress,
@@ -581,8 +621,18 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         IProgress<uint>? progress = null,
         CancellationToken ct = default)
     {
-        var details = await GetDetailsAsync(publishedFileId, ct);
-        EnsureItemAccessible(details);
+        EnsureValidId(publishedFileId, nameof(publishedFileId));
+        if (!WorkshopUrlParser.IsValidId(manifestId))
+            throw new WorkshopException(
+                WorkshopErrorKind.InvalidArgument,
+                "A valid non-zero manifest ID is required for pinned resolution.",
+                publishedFileId: publishedFileId,
+                manifestId: manifestId);
+
+        using var lease = await EnsureLoggedInAndAcquireSessionAsync(ct);
+        var session = lease.Session;
+        var details = await GetDetailsAsync(session, publishedFileId, ct);
+        EnsureItemAccessible(details, session.IsAnonymous);
         var current = new WorkshopRevision(
             details.HContentFile,
             details.TimeUpdated,
@@ -591,13 +641,11 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             "",
             IsCurrent: true);
 
-        var service = CreatePublishedFileService();
         return await VersionResolver.ResolvePinnedAsync(
             publishedFileId,
             manifestId,
             current,
-            (offset, token) => VersionResolver.ReadPageAsync(
-                service, publishedFileId, offset, VersionResolver.MaxPageCount, _options.RequestTimeout, _isAnonymous, token),
+            (offset, token) => session.ReadHistoryPageAsync(publishedFileId, offset, VersionResolver.MaxPageCount, token),
             _options.MaxHistoryEntries,
             progress,
             ct);
@@ -611,19 +659,20 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         int? maxPaths = null,
         CancellationToken ct = default)
     {
+        EnsureValidId(publishedFileId, nameof(publishedFileId));
         EnsureValidId(baseManifestId, nameof(baseManifestId));
         EnsureValidId(targetManifestId, nameof(targetManifestId));
 
-        var details = await GetDetailsAsync(publishedFileId, ct);
-        EnsureItemAccessible(details);
+        using var lease = await EnsureLoggedInAndAcquireSessionAsync(ct);
+        var session = lease.Session;
+        var details = await GetDetailsAsync(session, publishedFileId, ct);
+        EnsureItemAccessible(details, session.IsAnonymous);
         if (!details.HasDepotManifest || details.IsLegacyUgc)
             throw new WorkshopException(
                 WorkshopErrorKind.LegacyNoUrl,
                 "Manifest comparison is not supported for legacy non-depot UGC items.",
                 publishedFileId: publishedFileId);
 
-        using var lease = AcquireSessionOrThrow();
-        var session = lease.Session;
         var current = new WorkshopRevision(details.HContentFile, details.TimeUpdated, ToUnixSeconds(details.TimeUpdated), "", "");
         Task<(IReadOnlyList<WorkshopRevision>, uint)> Read(uint off, CancellationToken t) =>
             session.ReadHistoryPageAsync(publishedFileId, off, t);
@@ -674,15 +723,15 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         if (requests.Count == 0)
             throw new WorkshopException(WorkshopErrorKind.InvalidArgument, "At least one download request is required.");
 
-        await EnsureLoggedInAsync(ct);
         var reqList = requests.ToArray();
-        var detailsMap = await GetDetailsBatchAsync(reqList.Select(r => r.PublishedFileId).ToArray(), includeChildren: false, ct);
+        var uniqueIds = ValidateUniqueIds(reqList.Select(r => r.PublishedFileId).ToArray());
+        using var lease = await EnsureLoggedInAndAcquireSessionAsync(ct);
+        var session = lease.Session;
+        var detailsMap = await GetDetailsBatchAsync(session, uniqueIds, includeChildren: false, ct);
 
         // Separate legacy items from depot items while preserving order via dictionary.
         var results = new Dictionary<int, DownloadResult>(reqList.Length);
         var depotJobs = new List<(int Index, DownloadRequest Request, WorkshopItemDetails Details, WorkshopRevision Selected, uint AppId)>();
-        using var lease = AcquireSessionOrThrow();
-        var session = lease.Session;
 
         for (var i = 0; i < reqList.Length; i++)
         {
@@ -690,11 +739,12 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             if (!detailsMap.TryGetValue(req.PublishedFileId, out var details))
                 throw new WorkshopException(WorkshopErrorKind.NotFound, $"Workshop item {req.PublishedFileId} was not found.", publishedFileId: req.PublishedFileId);
 
-            EnsureItemAccessible(details);
+            EnsureItemAccessible(details, session.IsAnonymous);
             var appId = ResolveAppId(details, req.AppIdOverride);
 
             if (TryValidateLegacyDownload(details, req.ManifestId))
             {
+                session.EnsureCurrent();
                 var legacyResult = await DownloadLegacyItemAsync(req, details, appId, progress, ct);
                 results[i] = legacyResult;
                 continue;
@@ -748,8 +798,10 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath))
             throw new WorkshopException(WorkshopErrorKind.InvalidArgument, $"Verification folder does not exist: '{folderPath}'.", publishedFileId: publishedFileId);
 
-        var details = await GetDetailsAsync(publishedFileId, ct);
-        return await VerifyRevisionAsync(details, manifestId, folderPath, appIdOverride, checkExtraFiles, progress, ct);
+        using var lease = await EnsureLoggedInAndAcquireSessionAsync(ct);
+        var session = lease.Session;
+        var details = await GetDetailsAsync(session, publishedFileId, ct);
+        return await VerifyRevisionWithSessionAsync(session, details, manifestId, folderPath, appIdOverride, checkExtraFiles, progress, ct);
     }
 
     internal async Task<VerifyResult> VerifyRevisionAsync(
@@ -757,17 +809,31 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         uint? appIdOverride = null, bool checkExtraFiles = true,
         IProgress<DownloadProgress>? progress = null, CancellationToken ct = default)
     {
-        var publishedFileId = details.PublishedFileId;
-        EnsureItemAccessible(details);
+        ValidateVerifyDetails(details, IsCurrentlyAnonymous());
+        using var lease = AcquireSessionOrThrow();
+        return await VerifyRevisionWithSessionAsync(lease.Session, details, manifestId, folderPath, appIdOverride, checkExtraFiles, progress, ct);
+    }
+
+    private static void ValidateVerifyDetails(WorkshopItemDetails details, bool isAnonymous)
+    {
+        EnsureItemAccessible(details, isAnonymous);
         if (!details.HasDepotManifest || details.IsLegacyUgc)
             throw new WorkshopException(
                 WorkshopErrorKind.LegacyNoUrl,
                 "Manifest verification is not supported for legacy non-depot UGC items.",
-                publishedFileId: publishedFileId);
+                publishedFileId: details.PublishedFileId);
+    }
+
+    private async Task<VerifyResult> VerifyRevisionWithSessionAsync(
+        SessionHandle session,
+        WorkshopItemDetails details, ulong manifestId, string folderPath,
+        uint? appIdOverride = null, bool checkExtraFiles = true,
+        IProgress<DownloadProgress>? progress = null, CancellationToken ct = default)
+    {
+        var publishedFileId = details.PublishedFileId;
+        ValidateVerifyDetails(details, session.IsAnonymous);
 
         var current = new WorkshopRevision(details.HContentFile, details.TimeUpdated, ToUnixSeconds(details.TimeUpdated), "", "");
-        using var lease = AcquireSessionOrThrow();
-        var session = lease.Session;
 
         await VersionResolver.ResolvePinnedAsync(
             publishedFileId,
@@ -833,6 +899,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         IProgress<DownloadProgress>? progress,
         CancellationToken ct)
     {
+        session.EnsureCurrent();
         // Group by AppId so each game resolves its own workshop depot & key cleanly.
         foreach (var group in jobs.GroupBy(j => j.AppId))
         {
@@ -1225,12 +1292,14 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
 
     private async Task<DepotContext> GetDepotContextAsync(SessionHandle session, uint appId, CancellationToken ct)
     {
+        session.EnsureCurrent();
         var depotId = await GetOrFetchCachedAsync(
             session.WorkshopDepotIds,
             appId,
             () => ResolveWorkshopDepotIdAsync(session, appId, CancellationToken.None),
             ct).ConfigureAwait(false);
 
+        session.EnsureCurrent();
         return await GetOrFetchCachedAsync(
             session.Depots,
             (appId, depotId),
@@ -1326,14 +1395,16 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
 
     internal SessionLease AcquireSessionOrThrow()
     {
+        bool isAnonymous;
         lock (_sessionSync)
         {
             if (_isConnected && _isLoggedIn && _activeSession != null && _activeSession.TryAcquire())
                 return new SessionLease(_activeSession);
+            isAnonymous = _isAnonymous && !_authenticatedSessionLost;
         }
         throw new WorkshopException(
-            _isAnonymous ? WorkshopErrorKind.NetworkError : WorkshopErrorKind.RequiresLogin,
-            _isAnonymous
+            isAnonymous ? WorkshopErrorKind.NetworkError : WorkshopErrorKind.RequiresLogin,
+            isAnonymous
                 ? "Steam session ended before the CDN transfer could begin. Please retry."
                 : "Your Steam session ended before the transfer could begin. Please sign in again.");
     }
@@ -1564,11 +1635,16 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
 
     internal async Task EnsureLoggedInAsync(CancellationToken ct)
     {
+        using var lease = await EnsureLoggedInAndAcquireSessionAsync(ct).ConfigureAwait(false);
+    }
+
+    internal async Task<SessionLease> EnsureLoggedInAndAcquireSessionAsync(CancellationToken ct)
+    {
         lock (_sessionSync)
         {
             ThrowIfDisposed();
-            if (_isLoggedIn && _isConnected && _activeSession != null)
-                return;
+            if (_isLoggedIn && _isConnected && _activeSession != null && _activeSession.TryAcquire())
+                return new SessionLease(_activeSession);
         }
 
         using var linked = CreateLinkedDisposeToken(ct);
@@ -1589,8 +1665,8 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             lock (_sessionSync)
             {
                 // Re-check after acquiring lock so concurrent callers share one connection.
-                if (_isLoggedIn && _isConnected && _activeSession != null)
-                    return;
+                if (_isLoggedIn && _isConnected && _activeSession != null && _activeSession.TryAcquire())
+                    return new SessionLease(_activeSession);
                 isAuthenticated = !_isAnonymous || _authenticatedSessionLost;
                 expectedAccount = _accountName;
             }
@@ -1604,7 +1680,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                 {
                     await ConnectAndLoginLockedAsync(_ => Task.FromResult<SteamAuthService.PreparedLogOn?>(
                         _authService.PrepareSavedLogin(expectedAccount)), ct, expectedAccount: expectedAccount).ConfigureAwait(false);
-                    return;
+                    return AcquireSessionOrThrow();
                 }
 
                 throw new WorkshopException(
@@ -1613,6 +1689,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             }
 
             await ConnectAndLoginLockedAsync(PrepareAnonymous, ct).ConfigureAwait(false);
+            return AcquireSessionOrThrow();
         }
         finally
         {
@@ -2080,8 +2157,10 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         retiredSession?.Release();
     }
 
-    private PublishedFile CreatePublishedFileService() =>
-        _steamClient.GetHandler<SteamUnifiedMessages>()!.CreateService<PublishedFile>();
+    private bool IsCurrentlyAnonymous()
+    {
+        lock (_sessionSync) return _isAnonymous;
+    }
 
     private static uint ResolveAppId(WorkshopItemDetails details, uint? overrideAppId)
     {
@@ -2094,13 +2173,13 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
         return appId;
     }
 
-    private void EnsureItemAccessible(WorkshopItemDetails details)
+    private static void EnsureItemAccessible(WorkshopItemDetails details, bool isAnonymous)
     {
         if ((EResult)details.ResultCode != EResult.OK)
-            throw WorkshopException.FromSteamResult((EResult)details.ResultCode, "Workshop item lookup", details.PublishedFileId, isAnonymous: _isAnonymous);
+            throw WorkshopException.FromSteamResult((EResult)details.ResultCode, "Workshop item lookup", details.PublishedFileId, isAnonymous: isAnonymous);
         if (details.Banned)
             throw new WorkshopException(WorkshopErrorKind.AccessDenied, $"Workshop item {details.PublishedFileId} is banned/removed by Steam.", publishedFileId: details.PublishedFileId);
-        if (details.Visibility != WorkshopVisibility.Public && _isAnonymous)
+        if (details.Visibility != WorkshopVisibility.Public && isAnonymous)
             throw new WorkshopException(
                 WorkshopErrorKind.RequiresLogin,
                 $"Workshop item {details.PublishedFileId} is {details.Visibility}. Sign in with an authorized Steam account to access it.",

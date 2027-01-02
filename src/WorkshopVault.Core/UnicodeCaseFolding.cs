@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace WorkshopVault.Core;
@@ -8,11 +9,49 @@ internal static class UnicodeCaseFolding
     // Unicode 17.0 CaseFolding.txt (C + F, not Turkic T), see notices/sources.txt.
     // Decompose first (D145): most expansions, including dotted I and Greek
     // iota subscripts, then need only a single mapping per decomposed rune.
-    internal static string Fold(string value, NormalizationForm decomposition = NormalizationForm.FormD)
+    internal static string Fold(string value, NormalizationForm decomposition = NormalizationForm.FormD) =>
+        FoldCore(value, decomposition, stripIgnorables: false);
+
+    // Reserved internal filename comparison key: NFKD + strip HFS+/Default_Ignorable/Format/Control
+    // code points + Unicode 17.0 C+F full case-folding + NFC.
+    internal static string FoldForReservedNameComparison(string value) =>
+        FoldCore(value, NormalizationForm.FormKD, stripIgnorables: true);
+
+    // Covers Apple HFS+ UCStringCompareData.h / FastUnicodeCompare ignorable code points
+    // (U+200C..U+200F, U+202A..U+202E, U+206A..U+206F, U+FEFF), C0/C1 controls,
+    // Unicode 17.0 Default_Ignorable_Code_Point ranges, and all UnicodeCategory.Format characters.
+    internal static bool IsIgnorable(Rune rune)
+    {
+        var v = rune.Value;
+        return v is
+            <= 0x001F or
+            (>= 0x007F and <= 0x009F) or
+            0x00AD or
+            0x034F or
+            0x061C or
+            (>= 0x115F and <= 0x1160) or
+            (>= 0x17B4 and <= 0x17B5) or
+            (>= 0x180B and <= 0x180F) or
+            (>= 0x200B and <= 0x200F) or
+            (>= 0x202A and <= 0x202E) or
+            (>= 0x2060 and <= 0x206F) or
+            0x3164 or
+            (>= 0xFE00 and <= 0xFE0F) or
+            0xFEFF or
+            0xFFA0 or
+            (>= 0xFFF0 and <= 0xFFF8) or
+            (>= 0x1BCA0 and <= 0x1BCA3) or
+            (>= 0x1D173 and <= 0x1D17A) or
+            (>= 0xE0000 and <= 0xE0FFF) ||
+            Rune.GetUnicodeCategory(rune) is UnicodeCategory.Format or UnicodeCategory.Control;
+    }
+
+    private static string FoldCore(string value, NormalizationForm decomposition, bool stripIgnorables)
     {
         var result = new StringBuilder(value.Length);
         foreach (var rune in value.Normalize(decomposition).EnumerateRunes())
         {
+            if (stripIgnorables && IsIgnorable(rune)) continue;
             var expansion = rune.Value switch
             {
                 0x00DF or 0x1E9E => "ss",

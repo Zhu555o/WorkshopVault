@@ -26,8 +26,20 @@ env:
 
 jobs:
   build-and-test:
-    name: Build, Test & Publish (Windows x64)
-    runs-on: windows-latest
+    name: Build, Test & Publish (${{ matrix.rid }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+            exe_name: WorkshopVault.exe
+            trx_name: test-results-windows-x64
+          - os: windows-11-arm
+            rid: win-arm64
+            exe_name: WorkshopVault-win-arm64.exe
+            trx_name: test-results-windows-arm64
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -74,41 +86,88 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: test-results-windows-x64
+          name: ${{ matrix.trx_name }}
           path: TestResults/**/*.trx
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Publish single-file self-contained win-x64 binary
+      - name: Publish single-file self-contained Windows binary
+        env:
+          WIN_RID: ${{ matrix.rid }}
         run: |
           if (Test-Path -LiteralPath 'dist') {
             Remove-Item -LiteralPath 'dist' -Recurse -Force
           }
-          # Runs restore implicitly for the win-x64 runtime pack required by self-contained publish.
-          dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-x64 -o dist
+          # Runs restore implicitly for the target runtime pack required by self-contained publish.
+          dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r $env:WIN_RID -o dist
 
-      - name: Verify published dist layout
+      - name: Verify published dist layout and target architecture
+        env:
+          WIN_RID: ${{ matrix.rid }}
+          EXE_NAME: ${{ matrix.exe_name }}
         run: |
-          $exePath = 'dist/WorkshopVault.exe'
-          if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
-            throw "Expected published binary not found: $exePath"
+          $publishedExe = 'dist/WorkshopVault.exe'
+          if (-not (Test-Path -LiteralPath $publishedExe -PathType Leaf)) {
+            throw "Expected published binary not found: $publishedExe"
           }
           $pdbs = @(Get-ChildItem -LiteralPath 'dist' -Filter '*.pdb' -Recurse -File)
           if ($pdbs.Count -gt 0) {
             throw "Unexpected .pdb file(s) found in dist/: $($pdbs.FullName -join ', ')"
           }
           $files = @(Get-ChildItem -LiteralPath 'dist' -File)
-          Write-Host 'Published files in dist/:'
-          foreach ($file in $files) {
-            Write-Host "  $($file.Name) ($($file.Length) bytes)"
-          }
-          if ($files.Count -ne 1 -or $files[0].Name -ne 'WorkshopVault.exe') {
+          if ($files.Count -ne 1 -or $files[0].Name -cne 'WorkshopVault.exe') {
             throw "Expected only WorkshopVault.exe in dist/, found: $($files.Name -join ', ')"
           }
 
+          # Verify PE COFF Machine header matches target RID (0x8664 = AMD64, 0xAA64 = ARM64).
+          $expectedMachine = switch ($env:WIN_RID) {
+            'win-x64'   { [uint16]0x8664 }
+            'win-arm64' { [uint16]0xAA64 }
+            default     { throw "Unsupported Windows RID: $($env:WIN_RID)" }
+          }
+          $fs = [System.IO.File]::OpenRead((Resolve-Path -LiteralPath $publishedExe).Path)
+          try {
+            $br = [System.IO.BinaryReader]::new($fs, [System.Text.Encoding]::ASCII, $true)
+            try {
+              if ($br.ReadUInt16() -ne 0x5A4D) {
+                throw "Invalid MZ header in $publishedExe"
+              }
+              [void]$fs.Seek(0x3C, [System.IO.SeekOrigin]::Begin)
+              $peOffset = $br.ReadUInt32()
+              [void]$fs.Seek($peOffset, [System.IO.SeekOrigin]::Begin)
+              if ($br.ReadUInt32() -ne 0x00004550) {
+                throw "Invalid PE signature in $publishedExe"
+              }
+              $machine = $br.ReadUInt16()
+              if ($machine -ne $expectedMachine) {
+                throw ('Unexpected PE machine 0x{0:X4} for {1} (expected 0x{2:X4}).' -f $machine, $env:WIN_RID, $expectedMachine)
+              }
+              Write-Host ('Verified PE machine header: 0x{0:X4} ({1})' -f $machine, $env:WIN_RID)
+            } finally {
+              $br.Dispose()
+            }
+          } finally {
+            $fs.Dispose()
+          }
+
+          if ($env:EXE_NAME -cne 'WorkshopVault.exe') {
+            Rename-Item -LiteralPath $publishedExe -NewName $env:EXE_NAME
+          }
+
+          $finalFiles = @(Get-ChildItem -LiteralPath 'dist' -File)
+          Write-Host 'Published files in dist/:'
+          foreach ($file in $finalFiles) {
+            Write-Host "  $($file.Name) ($($file.Length) bytes)"
+          }
+          if ($finalFiles.Count -ne 1 -or $finalFiles[0].Name -cne $env:EXE_NAME) {
+            throw "Expected only $($env:EXE_NAME) in dist/, found: $($finalFiles.Name -join ', ')"
+          }
+
       - name: Smoke-test published executable (--version and --licenses)
+        env:
+          EXE_NAME: ${{ matrix.exe_name }}
         run: |
-          $exePath = (Resolve-Path -LiteralPath 'dist/WorkshopVault.exe').Path
+          $exePath = (Resolve-Path -LiteralPath (Join-Path 'dist' $env:EXE_NAME)).Path
 
           [xml]$props = Get-Content -LiteralPath 'Directory.Build.props' -Raw
           $versionNodes = @($props.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ })
@@ -141,10 +200,10 @@ jobs:
               [System.IO.File]::ReadAllText($errFile, [System.Text.Encoding]::UTF8)
             } else { '' }
             if ($proc.ExitCode -ne 0) {
-              throw "WorkshopVault.exe $($Arguments -join ' ') exited with code $($proc.ExitCode). stderr: $stderr"
+              throw "$($env:EXE_NAME) $($Arguments -join ' ') exited with code $($proc.ExitCode). stderr: $stderr"
             }
             if (-not [string]::IsNullOrWhiteSpace($stderr)) {
-              throw "WorkshopVault.exe $($Arguments -join ' ') wrote unexpected stderr output: $stderr"
+              throw "$($env:EXE_NAME) $($Arguments -join ' ') wrote unexpected stderr output: $stderr"
             }
             return $stdout
           }
@@ -180,38 +239,41 @@ jobs:
           Write-Host "Verified $($requiredMarkers.Count) required license/notice markers."
 
       - name: Generate SHA-256 checksum
+        env:
+          WIN_RID: ${{ matrix.rid }}
+          EXE_NAME: ${{ matrix.exe_name }}
         run: |
-          # Format: "<lowercase-sha256>  WorkshopVault.exe"
+          # Format: "<lowercase-sha256>  <exe_name>"
           # Standard GNU coreutils `sha256sum` format: 64 lowercase hex characters, two ASCII spaces,
           # basename only (no directory prefix), LF line ending, UTF-8 without BOM.
-          # Compatible with `sha256sum -c WorkshopVault.exe.sha256` on Linux/macOS/Git Bash and
+          # Compatible with `sha256sum -c <exe_name>.sha256` on Linux/macOS/Git Bash and
           # straightforward PowerShell parsing (matching the published release convention).
-          $exeFullPath = (Resolve-Path -LiteralPath 'dist/WorkshopVault.exe').Path
+          $exeFullPath = (Resolve-Path -LiteralPath (Join-Path 'dist' $env:EXE_NAME)).Path
           $hash = (Get-FileHash -LiteralPath $exeFullPath -Algorithm SHA256).Hash.ToLowerInvariant()
           $size = (Get-Item -LiteralPath $exeFullPath).Length
-          $checksumPath = Join-Path (Split-Path -Parent $exeFullPath) 'WorkshopVault.exe.sha256'
-          $content = "$hash  WorkshopVault.exe`n"
+          $checksumPath = Join-Path (Split-Path -Parent $exeFullPath) "$($env:EXE_NAME).sha256"
+          $content = "$hash  $($env:EXE_NAME)`n"
           [System.IO.File]::WriteAllText($checksumPath, $content, [System.Text.UTF8Encoding]::new($false))
 
-          Write-Host "WorkshopVault.exe: $size bytes"
+          Write-Host "$($env:EXE_NAME): $size bytes"
           Write-Host "SHA-256: $hash"
           Write-Host "Checksum file: $content" -NoNewline
 
           if ($env:GITHUB_STEP_SUMMARY) {
             @(
-              '### Published Artifact (`win-x64`)',
-              "- **File**: ``WorkshopVault.exe`` ($size bytes)",
+              "### Published Artifact (``$($env:WIN_RID)``)",
+              "- **File**: ``$($env:EXE_NAME)`` ($size bytes)",
               "- **SHA-256**: ``$hash``"
             ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
 
-      - name: Upload Windows x64 dist artifacts
+      - name: Upload Windows dist artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: workshopvault-win-x64
+          name: workshopvault-${{ matrix.rid }}
           path: |
-            dist/WorkshopVault.exe
-            dist/WorkshopVault.exe.sha256
+            dist/${{ matrix.exe_name }}
+            dist/${{ matrix.exe_name }}.sha256
           if-no-files-found: error
           retention-days: 30
 
@@ -223,8 +285,13 @@ jobs:
         include:
           - os: ubuntu-latest
             rid: linux-x64
+            cross_rid: ''
+          - os: ubuntu-24.04-arm
+            rid: linux-arm64
+            cross_rid: ''
           - os: macos-latest
             rid: osx-arm64
+            cross_rid: osx-x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     permissions:
@@ -269,7 +336,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: test-results-cli-${{ matrix.os }}
+          name: test-results-cli-${{ matrix.rid }}
           path: TestResults/**/*.trx
           if-no-files-found: warn
           retention-days: 14
@@ -385,6 +452,31 @@ jobs:
           fi
 
           test -x dist-cli/WorkshopVault.Cli
+          python3 - dist-cli/WorkshopVault.Cli "${CLI_RID}" <<'PY'
+          import pathlib, struct, sys
+
+          data = pathlib.Path(sys.argv[1]).read_bytes()
+          rid = sys.argv[2]
+          if rid in ("linux-x64", "linux-arm64"):
+              if len(data) < 20 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+                  sys.exit(f"Expected 64-bit LE ELF apphost for {rid}")
+              e_machine = struct.unpack_from("<H", data, 18)[0]
+              expected = 0x3E if rid == "linux-x64" else 0xB7
+              if e_machine != expected:
+                  sys.exit(f"Unexpected ELF e_machine 0x{e_machine:x} for {rid} (expected 0x{expected:x})")
+              print(f"Verified ELF apphost architecture: 0x{e_machine:x} ({rid})")
+          elif rid in ("osx-arm64", "osx-x64"):
+              if len(data) < 8:
+                  sys.exit(f"Apphost too small for {rid}")
+              magic, cputype = struct.unpack_from("<II", data, 0)
+              expected_cpu = 0x0100000C if rid == "osx-arm64" else 0x01000007
+              if magic != 0xFEEDFACF or cputype != expected_cpu:
+                  sys.exit(f"Unexpected Mach-O header magic=0x{magic:x} cputype=0x{cputype:x} for {rid}")
+              print(f"Verified Mach-O apphost architecture: 0x{cputype:x} ({rid})")
+          else:
+              sys.exit(f"Unsupported CLI RID: {rid}")
+          PY
+
           project_version="$(python3 -c 'import sys, xml.etree.ElementTree as ET; r = ET.parse("Directory.Build.props").getroot(); v = [e.text.strip() for e in r.findall("./PropertyGroup/Version") if e.text and e.text.strip()]; sys.exit(f"Expected 1 <Version>, found {len(v)}") if len(v) != 1 else print(v[0])')"
           expected_version="WorkshopVault ${project_version}"
           pub_out="$(./dist-cli/WorkshopVault.Cli --version)"
@@ -394,17 +486,26 @@ jobs:
           fi
 
           archive_name="workshopvault-cli-${CLI_RID}.tar.gz"
-          tar -czf "dist/${archive_name}" -C dist-cli .
-          python3 - "dist/${archive_name}" "${archive_name}" <<'PY'
-          import hashlib, pathlib, sys
+          COPYFILE_DISABLE=1 tar -czf "dist/${archive_name}" -C dist-cli .
+          python3 - "dist/${archive_name}" "${archive_name}" "${CLI_RID}" <<'PY'
+          import hashlib, os, pathlib, sys
 
           archive_path = pathlib.Path(sys.argv[1])
           archive_name = sys.argv[2]
+          rid = sys.argv[3]
           digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+          size = archive_path.stat().st_size
           checksum_path = archive_path.with_name(archive_name + ".sha256")
           checksum_path.write_text(f"{digest}  {archive_name}\n", encoding="utf-8", newline="\n")
-          print(f"{archive_name}: {archive_path.stat().st_size} bytes")
+          print(f"{archive_name}: {size} bytes")
           print(f"SHA-256: {digest}")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as f:
+                  f.write(f"### Published Artifact (`{rid}`)\n")
+                  f.write(f"- **File**: `{archive_name}` ({size} bytes)\n")
+                  f.write(f"- **SHA-256**: `{digest}`\n")
           PY
 
       - name: Upload cross-platform CLI artifacts
@@ -414,6 +515,90 @@ jobs:
           path: |
             dist/workshopvault-cli-${{ matrix.rid }}.tar.gz
             dist/workshopvault-cli-${{ matrix.rid }}.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Cross-publish, verify and checksum CLI (${{ matrix.cross_rid }})
+        if: matrix.cross_rid != ''
+        env:
+          CROSS_RID: ${{ matrix.cross_rid }}
+        run: |
+          set -euo pipefail
+          rm -rf dist-cli-cross dist-cross
+          mkdir -p dist-cross
+
+          # Cross-publish framework-dependent CLI (e.g. osx-x64 on Apple Silicon macos-latest)
+          # so Intel macOS releases remain supported without depending on retiring Intel runners.
+          dotnet publish src/WorkshopVault.Cli/WorkshopVault.Cli.csproj \
+            -c Release \
+            -r "${CROSS_RID}" \
+            --no-self-contained \
+            -p:DebugType=none \
+            -p:DebugSymbols=false \
+            -o dist-cli-cross
+
+          if find dist-cli-cross -type f -name '*.pdb' | grep -q .; then
+            echo "::error::Unexpected .pdb file(s) found in dist-cli-cross/:"
+            find dist-cli-cross -type f -name '*.pdb' >&2
+            exit 1
+          fi
+
+          test -x dist-cli-cross/WorkshopVault.Cli
+          python3 - dist-cli-cross/WorkshopVault.Cli "${CROSS_RID}" <<'PY'
+          import pathlib, struct, sys
+
+          data = pathlib.Path(sys.argv[1]).read_bytes()
+          rid = sys.argv[2]
+          if rid == "osx-x64":
+              if len(data) < 8:
+                  sys.exit(f"Apphost too small for {rid}")
+              magic, cputype = struct.unpack_from("<II", data, 0)
+              if magic != 0xFEEDFACF or cputype != 0x01000007:
+                  sys.exit(f"Unexpected Mach-O header magic=0x{magic:x} cputype=0x{cputype:x} for {rid} (expected CPU_TYPE_X86_64)")
+              print(f"Verified cross-published Mach-O apphost architecture: 0x{cputype:x} ({rid})")
+          else:
+              sys.exit(f"Unsupported cross-publish RID: {rid}")
+          PY
+
+          project_version="$(python3 -c 'import sys, xml.etree.ElementTree as ET; r = ET.parse("Directory.Build.props").getroot(); v = [e.text.strip() for e in r.findall("./PropertyGroup/Version") if e.text and e.text.strip()]; sys.exit(f"Expected 1 <Version>, found {len(v)}") if len(v) != 1 else print(v[0])')"
+          expected_version="WorkshopVault ${project_version}"
+          pub_out="$(dotnet dist-cli-cross/WorkshopVault.Cli.dll --version)"
+          if [[ "${pub_out}" != "${expected_version}" ]]; then
+            echo "::error::Cross-published CLI payload --version returned '${pub_out}', expected '${expected_version}'."
+            exit 1
+          fi
+
+          archive_name="workshopvault-cli-${CROSS_RID}.tar.gz"
+          COPYFILE_DISABLE=1 tar -czf "dist-cross/${archive_name}" -C dist-cli-cross .
+          python3 - "dist-cross/${archive_name}" "${archive_name}" "${CROSS_RID}" <<'PY'
+          import hashlib, os, pathlib, sys
+
+          archive_path = pathlib.Path(sys.argv[1])
+          archive_name = sys.argv[2]
+          rid = sys.argv[3]
+          digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+          size = archive_path.stat().st_size
+          checksum_path = archive_path.with_name(archive_name + ".sha256")
+          checksum_path.write_text(f"{digest}  {archive_name}\n", encoding="utf-8", newline="\n")
+          print(f"{archive_name}: {size} bytes")
+          print(f"SHA-256: {digest}")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as f:
+                  f.write(f"### Published Artifact (`{rid}`)\n")
+                  f.write(f"- **File**: `{archive_name}` ({size} bytes)\n")
+                  f.write(f"- **SHA-256**: `{digest}`\n")
+          PY
+
+      - name: Upload cross-published CLI artifacts (${{ matrix.cross_rid }})
+        if: matrix.cross_rid != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: workshopvault-cli-${{ matrix.cross_rid }}
+          path: |
+            dist-cross/workshopvault-cli-${{ matrix.cross_rid }}.tar.gz
+            dist-cross/workshopvault-cli-${{ matrix.cross_rid }}.tar.gz.sha256
           if-no-files-found: error
           retention-days: 30
 
@@ -458,16 +643,34 @@ jobs:
           name: workshopvault-win-x64
           path: dist
 
+      - name: Download Windows arm64 dist artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: workshopvault-win-arm64
+          path: dist
+
       - name: Download Linux x64 CLI artifacts
         uses: actions/download-artifact@v8
         with:
           name: workshopvault-cli-linux-x64
           path: dist
 
+      - name: Download Linux arm64 CLI artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: workshopvault-cli-linux-arm64
+          path: dist
+
       - name: Download macOS arm64 CLI artifacts
         uses: actions/download-artifact@v8
         with:
           name: workshopvault-cli-osx-arm64
+          path: dist
+
+      - name: Download macOS x64 CLI artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: workshopvault-cli-osx-x64
           path: dist
 
       - name: Verify downloaded artifacts and SHA-256 checksums
@@ -477,15 +680,24 @@ jobs:
           for f in \
             WorkshopVault.exe \
             WorkshopVault.exe.sha256 \
+            WorkshopVault-win-arm64.exe \
+            WorkshopVault-win-arm64.exe.sha256 \
             workshopvault-cli-linux-x64.tar.gz \
             workshopvault-cli-linux-x64.tar.gz.sha256 \
+            workshopvault-cli-linux-arm64.tar.gz \
+            workshopvault-cli-linux-arm64.tar.gz.sha256 \
             workshopvault-cli-osx-arm64.tar.gz \
-            workshopvault-cli-osx-arm64.tar.gz.sha256; do
+            workshopvault-cli-osx-arm64.tar.gz.sha256 \
+            workshopvault-cli-osx-x64.tar.gz \
+            workshopvault-cli-osx-x64.tar.gz.sha256; do
             test -f "${f}"
           done
           sha256sum -c WorkshopVault.exe.sha256
+          sha256sum -c WorkshopVault-win-arm64.exe.sha256
           sha256sum -c workshopvault-cli-linux-x64.tar.gz.sha256
+          sha256sum -c workshopvault-cli-linux-arm64.tar.gz.sha256
           sha256sum -c workshopvault-cli-osx-arm64.tar.gz.sha256
+          sha256sum -c workshopvault-cli-osx-x64.tar.gz.sha256
 
       - name: Publish GitHub Release and upload assets
         env:
@@ -497,10 +709,16 @@ jobs:
           assets=(
             "dist/WorkshopVault.exe"
             "dist/WorkshopVault.exe.sha256"
+            "dist/WorkshopVault-win-arm64.exe"
+            "dist/WorkshopVault-win-arm64.exe.sha256"
             "dist/workshopvault-cli-linux-x64.tar.gz"
             "dist/workshopvault-cli-linux-x64.tar.gz.sha256"
+            "dist/workshopvault-cli-linux-arm64.tar.gz"
+            "dist/workshopvault-cli-linux-arm64.tar.gz.sha256"
             "dist/workshopvault-cli-osx-arm64.tar.gz"
             "dist/workshopvault-cli-osx-arm64.tar.gz.sha256"
+            "dist/workshopvault-cli-osx-x64.tar.gz"
+            "dist/workshopvault-cli-osx-x64.tar.gz.sha256"
           )
           prerelease_flag=()
           if [[ "${RELEASE_TAG}" == *-* ]]; then

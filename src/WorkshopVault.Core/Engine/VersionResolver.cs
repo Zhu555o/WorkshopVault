@@ -25,7 +25,7 @@ public static class VersionResolver
         return sb.ToString().Trim();
     }
 
-    public static async Task<(IReadOnlyList<WorkshopRevision> Rows, uint Total)> ReadPageAsync(
+    public static Task<(IReadOnlyList<WorkshopRevision> Rows, uint Total)> ReadPageAsync(
         PublishedFile service,
         ulong publishedFileId,
         uint startIndex,
@@ -34,6 +34,22 @@ public static class VersionResolver
         bool isAnonymous,
         CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(service);
+        return ReadPageAsync(() => service, publishedFileId, startIndex, count, timeout, isAnonymous, ct);
+    }
+
+    public static async Task<(IReadOnlyList<WorkshopRevision> Rows, uint Total)> ReadPageAsync(
+        Func<PublishedFile> getService,
+        ulong publishedFileId,
+        uint startIndex,
+        uint count,
+        TimeSpan timeout,
+        bool isAnonymous,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(getService);
+        ct.ThrowIfCancellationRequested();
+        var service = getService();
         var boundedCount = Math.Clamp(count, 1u, MaxPageCount);
         var response = await service.GetChangeHistory(new CPublishedFile_GetChangeHistory_Request
         {

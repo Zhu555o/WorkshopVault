@@ -594,13 +594,9 @@ public sealed partial class SecretServiceCredentialStore : ICredentialStore
         }
 
         // Headers and labels establish presence only. A conditional clear needs
-        // one unambiguous block identifying both the configured service and account.
+        // one unambiguous block explicitly identifying both the configured service and account.
         if (requireUnique)
-        {
-            var serviceMatches = fields.Contains("attribute.service") ||
-                (_service == ApplicationAttribute && fields.Contains("attribute.application"));
-            return headers <= 1 && serviceMatches && fields.Contains("attribute.account") ? 1 : null;
-        }
+            return headers <= 1 && fields.Contains("attribute.service") && fields.Contains("attribute.account") ? 1 : null;
 
         if (headers != 0) return headers;
         if (fields.Count == 0)
@@ -1276,8 +1272,22 @@ public static class CredentialStoreFactory
         return Convert.ToHexStringLower(hash)[..16];
     }
 
+    private enum MacVolumeMode
+    {
+        CaseSensitive,
+        ApfsCaseInsensitive
+    }
+
     [DllImport("libc", EntryPoint = "pathconf", SetLastError = true)]
     private static extern nint PathConf([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int name);
+
+    // Darwin 64-bit inode ABI (__DARWIN_STRUCT_STATFS64, 2168 bytes on both arm64 and x64):
+    // arm64 exports only `statfs` with 64-bit inodes; x64 uses `statfs$INODE64` for the same layout.
+    [DllImport("libc", EntryPoint = "statfs", SetLastError = true)]
+    private static extern int StatFsArm64([MarshalAs(UnmanagedType.LPUTF8Str)] string path, [Out] byte[] buffer);
+
+    [DllImport("libc", EntryPoint = "statfs$INODE64", SetLastError = true)]
+    private static extern int StatFsX64([MarshalAs(UnmanagedType.LPUTF8Str)] string path, [Out] byte[] buffer);
 
     private static (long Value, int Error) MacCaseSensitivity(string directory)
     {
@@ -1287,22 +1297,85 @@ public static class CredentialStoreFactory
         return (value, Marshal.GetLastPInvokeError());
     }
 
-    private static (string AccountKey, string LockPath) ResolveMacScope(
-        string path, Func<string, (long Value, int Error)> probe, Func<string, string?>? linkTarget)
+    internal static string? MacFileSystemType(string directory)
     {
-        bool IsSensitive(string directory) => probe(directory).Value switch
+        if (!OperatingSystem.IsMacOS()) return null;
+        const int darwinStatFs64Size = 2168;
+        const int fsTypeNameOffset = 72; // offsetof(struct statfs, f_fstypename) in __DARWIN_STRUCT_STATFS64
+        const int fsTypeNameLength = 16; // MFSTYPENAMELEN
+        const int darwinEintr = 4;
+
+        var buffer = new byte[darwinStatFs64Size];
+        try
         {
-            1 => true,
-            0 => false,
-            _ => throw new IOException("Unknown volume case sensitivity.")
-        };
+            var rc = -1;
+            for (var attempt = 0; attempt < 8; attempt++)
+            {
+                rc = RuntimeInformation.ProcessArchitecture switch
+                {
+                    Architecture.Arm64 => StatFsArm64(directory, buffer),
+                    Architecture.X64 => StatFsX64(directory, buffer),
+                    _ => -1
+                };
+                if (rc == 0 || Marshal.GetLastPInvokeError() != darwinEintr) break;
+            }
+
+            if (rc != 0) return null;
+            return ExtractNullTerminatedAscii(buffer.AsSpan(fsTypeNameOffset, fsTypeNameLength));
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    internal static string? ExtractNullTerminatedAscii(ReadOnlySpan<byte> bytes)
+    {
+        var terminator = bytes.IndexOf((byte)0);
+        if (terminator <= 0) return null;
+        var slice = bytes[..terminator];
+        foreach (var b in slice)
+        {
+            if (b is < 0x20 or > 0x7E) return null;
+        }
+        return Encoding.ASCII.GetString(slice);
+    }
+
+    private static (string AccountKey, string LockPath) ResolveMacScope(
+        string path,
+        Func<string, (long Value, int Error)> probe,
+        Func<string, string?> fileSystemProbe,
+        Func<string, string?>? linkTarget)
+    {
+        MacVolumeMode ProbeVolume(string directory)
+        {
+            var sensitivity = probe(directory).Value;
+            if (sensitivity is not (0 or 1))
+                throw new IOException("Unknown volume case sensitivity.");
+
+            var fsType = fileSystemProbe(directory);
+            if (string.Equals(fsType, "apfs", StringComparison.OrdinalIgnoreCase))
+                return sensitivity == 1 ? MacVolumeMode.CaseSensitive : MacVolumeMode.ApfsCaseInsensitive;
+
+            // Case-sensitive HFS+ (HFSX) compares canonical decompositions case-sensitively without
+            // skipping ignorable characters. Case-insensitive HFS+ uses legacy FastUnicodeCompare
+            // (distinct from APFS on sharp-s and ignorable code points like U+200C) and fails closed.
+            if (string.Equals(fsType, "hfs", StringComparison.OrdinalIgnoreCase))
+            {
+                if (sensitivity == 1)
+                    return MacVolumeMode.CaseSensitive;
+                throw new IOException("Case-insensitive HFS+ volumes are not supported for saved login scoping.");
+            }
+
+            throw new IOException("Unsupported or unknown macOS volume filesystem.");
+        }
 
         var full = Path.GetFullPath(path);
         var root = Path.GetPathRoot(full)!;
         var physical = root;
         var normalized = root;
         var lockScope = root;
-        var sensitive = IsSensitive(root);
+        var volumeMode = ProbeVolume(root);
         var missing = false;
         var links = 0;
         var parts = full[root.Length..].Split(Path.DirectorySeparatorChar);
@@ -1310,8 +1383,9 @@ public static class CredentialStoreFactory
         for (var i = 0; i < parts.Length; i++)
         {
             // A mount point's own name belongs to its parent volume. Only the
-            // names below it inherit the mounted volume's case rules.
-            // APFS/HFS+ treat canonical Unicode equivalents as the same name in both case modes.
+            // names below it inherit the mounted volume's case and filesystem rules.
+            // APFS and case-sensitive HFS+ treat canonical Unicode equivalents as the same name.
+            var sensitive = volumeMode == MacVolumeMode.CaseSensitive;
             var segment = parts[i].Normalize(NormalizationForm.FormC);
             physical = Path.Combine(physical, segment);
             // Probe the original physical spelling. Equal scopes must also use the
@@ -1343,13 +1417,13 @@ public static class CredentialStoreFactory
                 parts = [.. resolved[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries),
                          .. parts[(i + 1)..]];
                 physical = normalized = lockScope = root;
-                sensitive = IsSensitive(root);
+                volumeMode = ProbeVolume(root);
                 i = -1;
                 continue;
             }
 
             if ((attributes & FileAttributes.Directory) == 0) throw new IOException("Expected a directory.");
-            sensitive = IsSensitive(physical);
+            volumeMode = ProbeVolume(physical);
         }
 
         // Alias paths can later become independent directories. No v1 cleanup may address a live key.
@@ -1365,7 +1439,8 @@ public static class CredentialStoreFactory
         string? credentialFilePath = null,
         ISecretProcessRunner? processRunner = null,
         Func<string, (long Value, int Error)>? macCaseSensitivity = null,
-        Func<string, string?>? macLinkTarget = null)
+        Func<string, string?>? macLinkTarget = null,
+        Func<string, string?>? macFileSystemType = null)
     {
         var resolvedPath = !string.IsNullOrWhiteSpace(credentialFilePath)
             ? credentialFilePath
@@ -1390,12 +1465,16 @@ public static class CredentialStoreFactory
             string accountKey, lockPath;
             try
             {
-                (accountKey, lockPath) = ResolveMacScope(resolvedPath, macCaseSensitivity ?? MacCaseSensitivity, macLinkTarget);
+                (accountKey, lockPath) = ResolveMacScope(
+                    resolvedPath,
+                    macCaseSensitivity ?? MacCaseSensitivity,
+                    macFileSystemType ?? MacFileSystemType,
+                    macLinkTarget);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 return new UnsupportedCredentialStore(
-                    "Cannot verify the macOS saved login directory and volume case sensitivity. Check the data directory or omit --remember.")
+                    "Cannot verify a supported macOS saved login directory and volume filesystem (APFS or case-sensitive HFS+). Check the data directory or omit --remember.")
                 { ScopeUnavailable = true };
             }
 

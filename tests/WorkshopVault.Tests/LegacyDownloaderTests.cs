@@ -1392,10 +1392,16 @@ public sealed class LegacyDownloaderTests : IDisposable
     [Fact]
     public async Task Publication_TruncatedSurrogateCannotBreakNameNormalization()
     {
-        var name = new string('x', 99) + "\U0001F30D";
+        var validAtLimit = new string('x', 99) + "\U0001F30D";
         using var http = new HttpClient(new StubRedirectHandler(_ => Response(HttpStatusCode.OK, "payload")));
-        var result = await LegacyDownloader.DownloadAsync(http, 945, Resource, _root.FullName, name, 1024, resume: true);
-        Assert.Equal(Path.Combine(_root.FullName, "item-945.bin"), result.FilePath);
+        var result = await LegacyDownloader.DownloadAsync(http, 945, Resource, _root.FullName, validAtLimit, 1024, resume: true);
+        Assert.Equal(Path.Combine(_root.FullName, new string('x', 99)), result.FilePath);
+
+        // Pre-existing malformed lone surrogate in input still falls back safely instead of throwing.
+        var loneSurrogate = new string('x', 10) + '\uD83C';
+        var fallbackDest = Path.Combine(_root.FullName, "lone-surrogate");
+        var fallbackResult = await LegacyDownloader.DownloadAsync(http, 945, Resource, fallbackDest, loneSurrogate, 1024, resume: true);
+        Assert.Equal(Path.Combine(fallbackDest, "item-945.bin"), fallbackResult.FilePath);
     }
 
     [Fact]

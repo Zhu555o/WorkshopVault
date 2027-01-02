@@ -12,7 +12,9 @@
    - 使用显式 `ConnectionPhase`（`Disconnected` → `Connecting` → `ConnectedAwaitingAuth` → `LoggingOn` → `LoggedOn`）、单向递增的 `_sessionGeneration` 与 `LogOnAttempt` 隔离过期回调。
    - 每次 Steam CM 建连独占 `SteamClient`、`CallbackManager` 与回调泵；四种会话回调与延迟凭据写入/撤销必须在锁内核验订阅时绑定的连接代次（`_sessionGeneration`）。同一代次在已确认凭据写入未完成前，即使发生断连也不得丢弃明确撤销（`Revoked`）。
    - `HandleLoggedOn` 收到 `EResult.OK` 时先清空 `_logOnAttempt = null`；`ConnectAndLoginLockedAsync` 在提交 `_phase = LoggedOn` / `_activeSession` 前后均核验 `_isConnected && _phase == LoggingOn && _sessionGeneration == expectedGeneration`。准备登录、`LogOn` 或延迟保存失败均须断开并重置状态；收到 OK 后在锁内保留本代次确认及待存凭据直至提交或回滚，即使等待已超时回滚也要尝试 `LogOff`。
-   - 在途请求由 `SessionLease` 引用计数保活；`SessionHandle` 绑定代次、`SteamClient`、Cell ID、Depot 查询缓存、CDN 客户端与匿名缓存。发起清单请求、取密钥、刷新令牌或下载前须确认当前代次仍有效，禁止从旧租约读取可变全局客户端。
+   - 在途请求由 `SessionLease` 引用计数保活；`SessionHandle` 绑定代次、`SteamClient`、Cell ID、不可变 `IsAnonymous`、Depot 查询缓存、CDN 客户端与匿名缓存，并提供 `CreatePublishedFileService()` 与 `ReadHistoryPageAsync(...)`。
+   - **租约前置至 `GetDetails` 之前**：所有公开 Steam 操作（`GetDetailsAsync`、`GetDetailsBatchAsync`、`GetCollectionDetailsAsync`、`GetChangeHistoryPageAsync`、`GetFullChangeHistoryAsync`、`ResolveManifestAsync`、`CompareManifestsAsync`、`DownloadRevisionAsync`/`DownloadBatchAsync`、`VerifyRevisionAsync`）必须在发起 `GetDetails` 前经 `EnsureLoggedInAndAcquireSessionAsync` 原子获取操作级 `SessionLease`，并将同一 `SessionHandle` 贯穿详情分块（每 100 项核验 `EnsureCurrent()`）、`EnsureItemAccessible(details, session.IsAnonymous)` 静态权限校验、历史分页与 Depot/Legacy 传输全链路。
+   - `VersionResolver.ReadPageAsync(Func<PublishedFile>, ...)` 先检取消再调用租约绑定的服务工厂（每次分页前执行 `EnsureCurrent()`）；`ExecuteDepotJobsAsync`、`GetDepotContextAsync`（含缓存命中路径）与 `DownloadLegacyItemAsync` 前均核验 `session.EnsureCurrent()`；`AcquireSessionOrThrow` 在 `_sessionSync` 内快照 `_isAnonymous && !_authenticatedSessionLost`。严禁从可变全局 `_steamClient` 或 `_isAnonymous` 读取会话状态。
 2. **回调泵非阻塞、锁外取消与防静默降级**：
    - `HandleLoggedOn` / `HandleLoggedOff` 先完成在途状态通知，将系统密钥环读写与外部子进程清理交给后台线程执行，避免阻塞 SteamKit2 单线程回调泵；`DisposeAsync` 必须幂等、与连接锁串行化，并对回调异常隔离（最多等待凭据清理 1.5 秒）。
    - 绝不在持有 `_sessionSync` 等内部锁时调用 `CancellationTokenSource.Cancel()`，防止外部注册回调抛错或重入导致死锁。
@@ -45,8 +47,9 @@
    - Windows 从卷根到目标目录逐级以 `FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES`（`0x81`）、`FileShare.ReadWrite` 和 `OpenReparsePoint | BackupSemantics` 打开并保持目录句柄，阻止建锁/暂存前改名，发布时按文件句柄重命名。
    - Unix 逐段 `openat` + `O_NOFOLLOW` 和协作式 `flock`，在 `renameat` 前经 Linux `/proc/self/fd` 或 macOS `F_GETPATH` 复核路径绑定，不依赖 libc `struct stat` 布局（要求输出目录受可信用户控制）。
    - 非续传独占新建随机 `.wv-legacy-<id>-<guid>.tmp`，不获取共享锁或改动已有断点；续传持有常驻空文件 `.partial.lock`（共享冲突最多重试 100 次，Windows 拒绝访问最多 3 次，间隔 50 ms，支持取消）。
-4. **保留内部文件名保护**：
-   - `ResolveFileName` 从建议名或解码 URL 尾段清理后，仅对比较键执行 NFKD、Unicode 17.0 C+F 完整折叠和 NFC，检查 `.workshopvault-meta.json` 与 `.wv-` 前缀；命中时改用 `item-{publishedFileId}.bin`。
+4. **保留内部文件名保护与 UTF-8 255 字节控制名有界化**：
+   - `OutputNaming.IsReservedInternalFileName` 经 `UnicodeCaseFolding.FoldForReservedNameComparison` 仅对比较键执行 NFKD、剔除 Apple HFS+ `UCStringCompareData.h`/`FastUnicodeCompare` 可忽略码位（`U+200C..200F`、`U+202A..202E`、`U+206A..206F`、`U+FEFF`）、C0/C1 控制字符、Unicode 17.0 `Default_Ignorable_Code_Point` 及 `Format`/`Control` 类别、Unicode 17.0 C+F 完整折叠与 NFC；拦截 `.workshopvault-meta.json`、`.wv-` 前缀以及剔除后为空/`.`/`..` 的名称并改用 `item-{publishedFileId}.bin`，同时保留普通文件名原拼写。
+   - `OutputNaming.SanitizeSegment` 按 `Rune` 边界将单段限制在 `MaxSegmentUtf8Bytes = 255` UTF-8 字节内（不切裂代理对）。`LegacyDownloader.BuildPartialFileName` 在自然派生的 `.partial` / `.partial.meta` / `.partial.lock` 将超过 255 UTF-8 字节（Linux ext4 单段上限）时，确定性切换至独立不碰撞命名 `.wv-legacy-h-{publishedFileId}-{sha256lower}.partial`（最大 `<= 111` ASCII 字节），保持合法 `<= 255` 字节最终文件名不变。
 5. **`.partial.meta` v3、先失效再写入与 HTTP 校验器**：
    - `_legacyHttp` 禁用自动重定向，最多手动跟随 5 跳，拒绝 `https → http`。
    - `.partial.meta` v3 绑定 `publishedFileId`、规范化原始与最终 URL 的 SHA-256（去片段）、已写字节数、内容 SHA-256、已知总长及唯一校验器；拒绝旧版/畸形/不匹配记录，不保存明文 URL 或签名参数。
@@ -69,13 +72,17 @@
    - `--remember` 在密码/二维码交互前由实际后端执行一次严格预检快照（`LoadStrict()`），保存时在锁内重读并 CAS 比较；只有确认不存在才允许空快照。
    - Windows DPAPI 遇路径缺失向上查找可访问目录，拒绝普通文件祖先和不可用根目录，重解析点祖先经 `CreateFileW` 跟随确认目录属性（悬空联接不视为缺失）；显式登出遇目录占位、重解析点文件、锁或访问失败均报 `IoError`。
    - CLI 登录结果读取已提交内存 `SessionStatus`，掉线或匿名返回 `NetworkError`（退出码 `6`）。
-3. **macOS 卷感知规范化与单向迁移**：
-   - 当前键固定 `steam-login-v2-`，按解析后的物理路径逐段用 `pathconf(_PC_CASE_SENSITIVE)` 查询父卷：区分大小写时仅 NFC，否则 NFD → Unicode 17.0 C+F 完整折叠 → NFC；无法确定卷行为或路径异常时停用该范围。等价目录共用 v2 键、锁与私有迁移标记（Unix `0600`，锁内原子更新，仅接受 16 位小写十六进制后缀的合法 v1 旧键且不等于当前键）。
+3. **macOS 卷感知规范化（APFS / HFS+ Fail-Closed）与单向迁移**：
+   - 当前键固定 `steam-login-v2-`，按解析后的物理路径逐段同时用 `pathconf(_PC_CASE_SENSITIVE)` 与 Darwin 64 位 `statfs`（`osx-arm64` 调 `statfs`、`osx-x64` 调 `statfs$INODE64`；2,168 字节 `__DARWIN_STRUCT_STATFS64`，偏移 72 长度 16 读取 `f_fstypename`，有限 `EINTR` 重试，严格 NUL 终止可打印 ASCII）查询父卷：
+     - 区分大小写 APFS（`apfs`, `1`）与区分大小写 HFS+（`hfs`, `1`）：仅 NFC；
+     - 不区分大小写 APFS（`apfs`, `0`）：NFD → Unicode 17.0 C+F 完整折叠 → NFC；
+     - 不区分大小写 HFS+（`hfs`, `0`）以及任何未知/未识别/探测失败的文件系统：一律 Fail-Closed（返回 `UnsupportedCredentialStore { ScopeUnavailable = true }`，零 Keychain 辅助进程调用），防止误合并 `Straße`/`STRASSE` 或分裂 `U+200C` 别名。
+   - 等价目录共用 v2 键、锁与私有迁移标记（Unix `0600`，锁内原子更新，仅接受 16 位小写十六进制后缀的合法 v1 旧键且不等于当前键）。
    - 原始拼写旧键保留 `steam-login-v1-`。仅在退出码 44、唯一诊断匹配已知缺失文本且无迁移标记时允许回读 v1；一旦迁移生效永久禁止回退。`ForgetMatching` 逐项核对内容，匹配旧键先登记再删除；显式 `Forget` 重试全部待清理键，确认删除或不存在后移出集合并保留标记。
 4. **Linux 查询与唯一性删除**：
    - 路径键保留原始拼写；`lookup`、`search --all` 与 `clear` 共用同一组属性。
    - 两种删除均要求搜索退出码 0、`stderr` 未截断且仅含已知元数据（为空时才解析 `stdout`）。显式登出在确认匹配且 `stderr <= 132,096` 字节时允许 `stdout` 因凭据过大截断。
-   - `ForgetMatching` 须凭据匹配且 `search --all` 仅有唯一完整且服务与账号均匹配的属性块（拒绝孤立路径头/标签、缺失/冲突/多块）；无法确认时报 `IoError` 且不调用 `clear`。`clear` 要求退出码 0 且 `stderr` 为空、未截断。
+   - `ForgetMatching` 须凭据匹配且 `search --all` 仅有唯一完整且显式包含匹配 `attribute.service` 与 `attribute.account` 的属性块（即使默认服务名为 `WorkshopVault` 也不得以 `attribute.application` 替代缺失的 `attribute.service`；拒绝孤立路径头/标签、缺失/冲突/多块）；无法确认时报 `IoError` 且不调用 `clear`。`clear` 要求退出码 0 且 `stderr` 为空、未截断。
 
 ---
 
