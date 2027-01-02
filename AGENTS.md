@@ -53,6 +53,7 @@
    - 真实 Token / API Key / 私钥 / 凭据密文、真实 Steam 账号或真实 SteamID（仅允许合成测试 ID）、真实本机私有代理端口与内网 IP（仅允许通用占位示例）。
    - `scripts/verify.ps1` 第 7 步自动拦截全仓 Markdown 中的本机用户路径与 AI 临时目录路径泄露；公开仓库名与开源许可署名保留不变。
 5. **Codex 协作提交署名**：凡有 OpenAI Codex 参与编写或审查的提交，在提交信息末尾附带 `Co-authored-by: Codex <267193182+codex@users.noreply.github.com>`，确保 GitHub 自动关联 `@codex` 贡献者。
+6. **模型发现与修复溯源登记（Model Provenance）**：此后每次代码审查、漏洞/缺陷发现、根因修复、CI 故障排查或重要特性落地，收尾时必须在 `docs/AUDIT_LOG.md`（及对应跟踪/交接文档）中显式标注**发现模型**与**修复/实现模型**（如 `Codex / GPT-6.3-Astra xhigh`、`Antigravity / Gemini Neon (High)`、`Antigravity / Claude Opus 5.5 (High)` 等），严禁缺省或臆造，方便后续溯源。
 
 ## 历史踩坑与工程经验
 
@@ -97,6 +98,6 @@ dotnet build src/WorkshopVault.Mobile/WorkshopVault.Mobile.csproj -c Release -f 
 | Steam 会话代次、`PublicCache`、`LegacyDownloader`、时间戳保留、跨平台凭据、WPF/控制台句柄、Android Bionic/Keystore/SAF/MAUI 及 CI/文档门禁细则 | `docs/INVARIANTS.md` |
 | 项目背景、已发布版本（含 `v0.2.0`）、实网 E2E 清单、跨平台演进计划与交接上下文 | `docs/HANDOVER.md` |
 | `r5-review-07` 与历史 CI 失败已闭环归档索引（零未决代码/CI 缺陷）及待实机/实网手工验证项 | `docs/KNOWN_ISSUES.md` |
-| 历次审计、CI 根因修复与演进里程碑的完整历史台账（含 `v0.2.0` / `c9d7c41` 与复盘摘要） | `docs/AUDIT_LOG.md` |
+| 历次审计、CI 根因修复、模型溯源与演进里程碑的完整历史台账（含 `v0.2.0` / `2d51a10` 与复盘摘要） | `docs/AUDIT_LOG.md` |
 | 各版本中英双语发布说明（如 `docs/releases/v0.2.0.md`，供 `ci.yml` `--notes-file` 自动载入 GitHub Release） | `docs/releases/` |
 | CI 矩阵、交叉发布校验、许可标记断言与 Tag 自动发版逻辑 | `.github/workflows/ci.yml` |

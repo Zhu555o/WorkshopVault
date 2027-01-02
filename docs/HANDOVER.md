@@ -1,8 +1,8 @@
 # WorkshopVault 工程交接文档（Engineering Handover）
 
-> **最后更新**：2027-01-02 | **仓库**：https://github.com/Zhu555o/WorkshopVault | **版本基线**：`0.2.0`（已正式发布 Tag `v0.2.0` → 提交 `c9d7c41`，GitHub Actions Run [`#53316815274`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53316815274) 7/7 全绿，14 项资产与双语发布说明 [`docs/releases/v0.2.0.md`](./releases/v0.2.0.md) 全部上线；此前已发布 Tag `v0.1.0` / `v0.1.1`；当前 `origin/main` `HEAD` 为 `c9d7c41`；历史审计台账见 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)） | **分支**：`main`
+> **最后更新**：2027-01-03 | **仓库**：https://github.com/Zhu555o/WorkshopVault | **版本基线**：`0.2.0`（已正式发布 Tag `v0.2.0` → 提交 `2d51a10`，GitHub Actions Run [`#53316815274`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53316815274) 7/7 全绿，14 项资产与双语发布说明 [`docs/releases/v0.2.0.md`](./releases/v0.2.0.md) 全部上线；此前已发布 Tag `v0.1.0` / `v0.1.1` [`e468b87`]；后续已在 `main` 补齐收尾门禁、历史脱敏与模型溯源治理 [`d2acd01`、`4b990f4`、`4a0b162` 及本轮]；历史审计与模型溯源台账见 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)） | **分支**：`main`
 >
-> **AI 创作说明**：本项目主体代码、Material Design 3 WPF 界面、测试与文档由 **Antigravity（Google DeepMind AI 助手 / Gemini 多智能体 Swarm）** 与 **Codex（OpenAI Codex / GPT-6.3-Astra）** 在 **Zhu555o** 指导下协作完成，并经过多轮独立只读代码审查与视觉渲染核验。`r5-review-07` 检出的 5 项边界问题及全部历史 CI 失败原因均已根因修复并归档至 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)；交接时请重点关注 [`docs/INVARIANTS.md`](./INVARIANTS.md) 中的并发与安全不变量，以及 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md) 中仅剩的实机/实网手工验证清单。
+> **AI 创作说明**：本项目主体代码、Material Design 3 WPF / Android MAUI 界面、测试与文档由 **Antigravity（Google DeepMind AI 助手 / Gemini 多智能体 Swarm，含 Gemini Neon / Helium，以及集成联调阶段协作模型 Claude Opus 5.5 (High)）** 与 **Codex（OpenAI Codex / GPT-6.3-Astra xhigh）** 在 **Zhu555o** 指导下协作完成，并经过多轮独立只读代码审查与视觉渲染核验。`r5-review-07` 检出的 5 项边界问题及全部历史 CI 失败原因均已根因修复并连同完整模型发现/修复溯源归档至 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)；交接时请重点关注 [`docs/INVARIANTS.md`](./INVARIANTS.md) 中的并发与安全不变量，以及 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md) 中仅剩的实机/实网手工验证清单。
 
 ---
 
@@ -175,10 +175,10 @@ dotnet build src/WorkshopVault.Mobile/WorkshopVault.Mobile.csproj -c Release -f 
 - 仓库：`https://github.com/Zhu555o/WorkshopVault`
 - **`v0.1.0`**（Tag `v0.1.0` → 提交 `168d260`，2026-12-28）：https://github.com/Zhu555o/WorkshopVault/releases/tag/v0.1.0
   - 产物：`WorkshopVault.exe`（`win-x64`，`64,883,564` bytes，SHA-256：`8e3570cdb92e0bc50d1424aa81fb150858d7fb448f22e7f391309a776f10924f`）
-- **`v0.1.1`**（Tag `v0.1.1` → 提交 `b4978ec`，2027-01-02）：https://github.com/Zhu555o/WorkshopVault/releases/tag/v0.1.1
-  - 在 `v0.1.0` 基础上合入 Round 5 / Review Rounds 1–4 全套加固（`60a77d4`）并在 CI Release 中新增 Linux (`linux-x64`) / macOS (`osx-arm64`) 无头 CLI 压缩包与 `.sha256`。
-- **`v0.2.0`**（Tag `v0.2.0` → 提交 `c9d7c41`，2027-01-02，GitHub Actions Run [`#53316815274`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53316815274) **7/7 全绿**）：https://github.com/Zhu555o/WorkshopVault/releases/tag/v0.2.0
-  - 包含 `r5-review-07` 全部 5 项修复（`3e72af2`）、Scheme A 历史版本原始修改时间保留（`a77ade8`）、Android `.NET 10 MAUI` Material Design 3 客户端及 7 目标 CI/Release 矩阵（`fce3b34`）、双语发布说明 [`docs/releases/v0.2.0.md`](./releases/v0.2.0.md)（`d1c4154`），以及 CI 全绿根因收口（`258b2e8`、`ec27e56`、`c9d7c41`）。
+- **`v0.1.1`**（Tag `v0.1.1` → 提交 `e468b87`，2027-01-02）：https://github.com/Zhu555o/WorkshopVault/releases/tag/v0.1.1
+  - 在 `v0.1.0` 基础上合入 Round 5 / Review Rounds 1–4 全套加固（`beb7cf3`）并在 CI Release 中新增 Linux (`linux-x64`) / macOS (`osx-arm64`) 无头 CLI 压缩包与 `.sha256`。
+- **`v0.2.0`**（Tag `v0.2.0` → 提交 `2d51a10`，2027-01-02，GitHub Actions Run [`#53316815274`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53316815274) **7/7 全绿**）：https://github.com/Zhu555o/WorkshopVault/releases/tag/v0.2.0
+  - 包含 `r5-review-07` 全部 5 项修复（`91ad647`）、Scheme A 历史版本原始修改时间保留（`e72cd14`）、Android `.NET 10 MAUI` Material Design 3 客户端及 7 目标 CI/Release 矩阵（`3b57c21`）、双语发布说明 [`docs/releases/v0.2.0.md`](./releases/v0.2.0.md)（`ad92a40`），以及 CI 全绿根因收口（`9302f2a`、`04e3549`、`2d51a10`）。
   - **已上线全部 14 项资产（7 份发布产物 + 7 份 `.sha256` 校验文件，均通过 `sha256sum -c`）**：
     - `WorkshopVault.exe`（`win-x64`）：`65,236,921` B + `WorkshopVault.exe.sha256`
     - `WorkshopVault-win-arm64.exe`（`win-arm64`）：`61,390,115` B + `WorkshopVault-win-arm64.exe.sha256`
@@ -256,7 +256,7 @@ Start-Process $wv -ArgumentList 'login','--username','<user>','--remember','--da
   - 最小权限（顶层 `permissions: {}`）、全部 `checkout` 设置 `persist-credentials: false`、`run:` 块内零 `${{ ... }}` 插值。
 
 ### 5.3 跨平台扩展（已完成代码与构建；真实 Linux/macOS 守护进程实测待 CI/真机）
-- 已新增 `src/WorkshopVault.Core/Auth/PlatformCredentialStores.cs`（Linux `secret-tool` / macOS `/usr/bin/security` / `IPlatformCredentialStore` 平台钩子 / `UnsupportedCredentialStore` + `CredentialStoreFactory`）、`WorkshopOptions.ResolveDefaultDataDirectory(...)` 与无 WPF 独立项目 `src/WorkshopVault.Cli/`（提交 `4c4d5f6` 及后续 `60a77d4` / `3e72af2` / `fce3b34` 加固）。
+- 已新增 `src/WorkshopVault.Core/Auth/PlatformCredentialStores.cs`（Linux `secret-tool` / macOS `/usr/bin/security` / `IPlatformCredentialStore` 平台钩子 / `UnsupportedCredentialStore` + `CredentialStoreFactory`）、`WorkshopOptions.ResolveDefaultDataDirectory(...)` 与无 WPF 独立项目 `src/WorkshopVault.Cli/`（提交 `4c4d5f6` 及后续 `beb7cf3` / `91ad647` / `3b57c21` 加固）。
 - 已通过 `ISecretProcessRunner` 替身测试及 `linux-x64` / `linux-arm64` / `osx-arm64` / `osx-x64` CI 构建与 `--no-self-contained` 发布配置验证；真实 Linux Secret Service (`secret-tool`) 与 macOS APFS/HFS+ Keychain 守护进程交互尚待真机实测。
 
 ### 5.4 轻量 UI 细节（已完成）
@@ -282,12 +282,12 @@ Start-Process $wv -ArgumentList 'login','--username','<user>','--remember','--da
 
 Round 5 和 Review Rounds 1–4 的全部确认问题均已修复（阶段基线 Windows Release **446 / 446**，Ubuntu 24.04 WSL Linux `.NET 10.0.16` Core **362 / 362**）。随后 2027-01-02 最终只读审查（`r5-review-07`）新检出的 5 项边缘边界问题也已全部收口修复并归档至 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)（详见下方第 7.7 节），当前本机 Windows Release 全套门禁达到 **687 / 687**（`568 Core + 79 App + 7 CLI + 33 Mobile`，Debug/Release 均 0 警告 0 错误）。
 
-### 7.1 已完成的审计、修复与架构减法（历史阶段 `49acec8` → `60a77d4`..`015cc82`）
-针对 `origin/main..49acec8`（2026-12-29 的 6 个提交）已完成 1 轮多代理全量审计（4 × Helium XHigh + 1 × Neon XHigh 复核，检出 29 项缺陷）及 5 轮独立只读审查与修复迭代。该阶段在 `49acec8` 基线上合入的 35 个已修改跟踪文件及新增的 `AGENTS.md`、`src/WorkshopVault.Core/UnicodeCaseFolding.cs` 随后已提交并推送为 `60a77d4`（后续再经 `b946525`、`b4978ec` [`v0.1.1`]、`015cc82`、`3e72af2`、`a77ade8`、`fce3b34`、`d1c4154`、`258b2e8`、`ec27e56` 与 `c9d7c41` [`v0.2.0`] 演进；当前 `origin/main` `HEAD` 为 `c9d7c41`）：
+### 7.1 已完成的审计、修复与架构减法（历史阶段 `49acec8` → `beb7cf3`..`00b4f7f`）
+针对 `origin/main..49acec8`（2026-12-29 的 6 个提交）已完成 1 轮多代理全量审计（4 × Helium XHigh + 1 × Neon XHigh 复核，检出 29 项缺陷）及 5 轮独立只读审查与修复迭代。该阶段在 `49acec8` 基线上合入的 35 个已修改跟踪文件及新增的 `AGENTS.md`、`src/WorkshopVault.Core/UnicodeCaseFolding.cs` 随后已提交并推送为 `beb7cf3`（后续再经 `98659b1`、`e468b87` [`v0.1.1`]、`00b4f7f`、`91ad647`、`e72cd14`、`3b57c21`、`ad92a40`、`9302f2a`、`04e3549`、`2d51a10` [`v0.2.0`] 及收尾/脱敏/溯源治理 `d2acd01`、`4b990f4`、`4a0b162` 演进）：
 
-- **项目工程规范沉淀**：在 `60a77d4` 新增 [`AGENTS.md`](../AGENTS.md)，并在 `015cc82` 重构为路由地图 + 3 条 Shift Left 工程原则 + 5 条高危红线 + [`scripts/verify.ps1`](../scripts/verify.ps1) 一键验收门禁。
-- **Shift Left 架构减法**：`src/WorkshopVault.Core/Engine/LegacyDownloader.cs` 在 Round 5 时从 `2,043` 行精简至 `725` 行，彻底移除 glibc ≥2.33 直接 `fstat`/`lstat`/`fstatat` 导入与硬编码 `struct stat` 偏移，统一为共享传输/句柄发布、v3 摘要绑定元数据与单一 RFC 9110 校验器策略（随后在 `3e72af2`/`a77ade8`/`fce3b34` 增补 UTF-8 255 B 控制名、修改时间保留与 Android Bionic `O_PATH` 支持）。
-- **该阶段（`60a77d4` 基线）回归测试与验证记录**：
+- **项目工程规范沉淀**：在 `beb7cf3` 新增 [`AGENTS.md`](../AGENTS.md)，在 `00b4f7f` 重构为路由地图 + 3 条 Shift Left 工程原则 + 5 条高危红线 + [`scripts/verify.ps1`](../scripts/verify.ps1) 一键验收门禁，并在 `d2acd01`、`4b990f4`、`4a0b162` 及本轮补齐 6 项收尾门禁（含脱敏拦截、Codex 署名与模型溯源登记）。
+- **Shift Left 架构减法**：`src/WorkshopVault.Core/Engine/LegacyDownloader.cs` 在 Round 5 时从 `2,043` 行精简至 `725` 行，彻底移除 glibc ≥2.33 直接 `fstat`/`lstat`/`fstatat` 导入与硬编码 `struct stat` 偏移，统一为共享传输/句柄发布、v3 摘要绑定元数据与单一 RFC 9110 校验器策略（随后在 `91ad647`/`e72cd14`/`3b57c21` 增补 UTF-8 255 B 控制名、修改时间保留与 Android Bionic `O_PATH` 支持）。
+- **该阶段（`beb7cf3` 基线）回归测试与验证记录**：
   - Debug / Release 构建均为 **0 警告、0 错误**；
   - Windows Release 无代理全套测试 **446/446** 通过（Core 362，其中 `PlatformCredentialStoreTests` 135 项，另有 App 77 和 CLI 7，较 2026-12-29 基线 118 项净增 328 项）。Ubuntu 24.04 WSL 使用 Linux x64 .NET 10.0.16 运行时复测 Release Core 程序集，**362/362** 通过。两端均无失败、无跳过，平台专属用例有条件分支。
   - Round 5 收口前，**Ubuntu 24.04 WSL** 真实 Linux x64 `.NET 10` 运行时 Core 全套通过；`PublicCache` 压测（已根治 `EngineTests.cs` 并发竞态）连跑 `10/10` + `8/8` 零挂起；
@@ -295,7 +295,7 @@ Round 5 和 Review Rounds 1–4 的全部确认问题均已修复（阶段基线
 
 ### 7.2 Round 5
 
-第 5 轮独立审查（`GPT-6.3-Astra xhigh`）列出的 **7 项均已修复**。本轮新增 47 项回归用例，Windows Release 全套通过。原生 macOS 卷检测及 Keychain 交互仍需在 macOS 上验证。
+第 5 轮独立审查（发现：`Codex / GPT-6.3-Astra xhigh`；修复：`Codex / GPT-6.3-Astra xhigh` 与 `Antigravity` 协作，汇总于 `beb7cf3`）列出的 **7 项均已修复**。本轮新增 47 项回归用例，Windows Release 全套通过。原生 macOS 卷检测及 Keychain 交互仍需在 macOS 上验证。
 
 | ID | 级别 | 已完成的修复 | 回归验证 |
 | --- | --- | --- | --- |
@@ -309,7 +309,7 @@ Round 5 和 Review Rounds 1–4 的全部确认问题均已修复（阶段基线
 
 ### 7.3 Review Round 1
 
-本次独立审查的 7 项问题已修复，新增 29 项回归用例。Windows 和 WSL 使用替身验证 Keychain 交互与卷大小写组合。WSL 另测真实 Unix 目录链接和标记权限。原生 macOS 及真实密钥环仍待实机验证。
+本次独立审查（发现：`Codex / GPT-6.3-Astra xhigh`；修复：`Codex / GPT-6.3-Astra xhigh` 与 `Antigravity` 协作，汇总于 `beb7cf3`）的 7 项问题已修复，新增 29 项回归用例。Windows 和 WSL 使用替身验证 Keychain 交互与卷大小写组合。WSL 另测真实 Unix 目录链接和标记权限。原生 macOS 及真实密钥环仍待实机验证。
 
 | ID | 修复与回归验证 |
 | --- | --- |
@@ -323,7 +323,7 @@ Round 5 和 Review Rounds 1–4 的全部确认问题均已修复（阶段基线
 
 ### 7.4 Review Round 2
 
-6 项确认缺陷已修复，测试总数净增 16 项。Windows 使用真实 NTFS 目录联接。Windows 和 WSL 均使用真实子进程管道，WSL 另测真实目录链接及标记权限。macOS 卷行为和 Keychain 使用注入的探测结果及辅助程序替身验证，原生 macOS 和真实密钥环仍需实机验证。
+6 项确认缺陷已修复（发现：`Codex / GPT-6.3-Astra xhigh`；修复：`Codex / GPT-6.3-Astra xhigh` 与 `Antigravity` 协作，汇总于 `beb7cf3`），测试总数净增 16 项。Windows 使用真实 NTFS 目录联接。Windows 和 WSL 均使用真实子进程管道，WSL 另测真实目录链接及标记权限。macOS 卷行为和 Keychain 使用注入的探测结果及辅助程序替身验证，原生 macOS 和真实密钥环仍需实机验证。
 
 | ID | 修复与回归验证 |
 | --- | --- |
@@ -336,7 +336,7 @@ Round 5 和 Review Rounds 1–4 的全部确认问题均已修复（阶段基线
 
 ### 7.5 Review Round 3
 
-7 项确认缺陷均已修复，净增 31 项回归测试。Windows 与 WSL 的测试计数包含平台条件分支。WSL 使用真实 Unix 目录链接和文件锁。Keychain、卷规则及 Secret Service 的测试使用替身，原生 macOS 和真实密钥环交互仍待实机验证。
+7 项确认缺陷均已修复（发现：`Codex / GPT-6.3-Astra xhigh`；修复：`Codex / GPT-6.3-Astra xhigh` 与 `Antigravity` 协作，汇总于 `beb7cf3`），净增 31 项回归测试。Windows 与 WSL 的测试计数包含平台条件分支。WSL 使用真实 Unix 目录链接和文件锁。Keychain、卷规则及 Secret Service 的测试使用替身，原生 macOS 和真实密钥环交互仍待实机验证。
 
 | ID | 修复与回归验证 |
 | --- | --- |
@@ -350,7 +350,7 @@ Round 5 和 Review Rounds 1–4 的全部确认问题均已修复（阶段基线
 
 ### 7.6 Review Round 4
 
-本轮 7 项确认问题均已修复，较上一轮净增 41 项测试。Windows 与 WSL 使用可控替身模拟卷规则和密钥环，SteamKit 出站计数使用离线连接。原生 macOS、真实密钥守护进程和 Steam 登录态实网验证仍待实机执行。第 5.1 节的匿名实网结果来自此前的验证。
+本轮 7 项确认问题均已修复（发现：`Codex / GPT-6.3-Astra xhigh`；修复：`Codex / GPT-6.3-Astra xhigh` 与 `Antigravity` 协作，汇总于 `beb7cf3`），较上一轮净增 41 项测试。Windows 与 WSL 使用可控替身模拟卷规则和密钥环，SteamKit 出站计数使用离线连接。原生 macOS、真实密钥守护进程和 Steam 登录态实网验证仍待实机执行。第 5.1 节的匿名实网结果来自此前的验证。
 
 | ID | 修复与回归验证 |
 | --- | --- |
@@ -362,9 +362,9 @@ Round 5 和 Review Rounds 1–4 的全部确认问题均已修复（阶段基线
 | R4-M03 | 真实环回 HTTP 返回含 Latin-1 字节的 ETag 并中断响应。新断点不保存该标签，预置旧记录也会从零重下，无 `Range` 或 `If-Range`。 |
 | R4-L01 | `git diff --check` 通过。逐字节检查 35 个修改过的跟踪文件、`AGENTS.md` 和新增的 Unicode 源文件，37/37 均为 CRLF，无混合行尾。 |
 
-### 7.7 `r5-review-07` 收口、`v0.2.0` 正式发版（7/7 CI 全绿）与下阶段待办（2027-01-02 更新）
+### 7.7 `r5-review-07` 收口、`v0.2.0` 正式发版（7/7 CI 全绿）与下阶段待办（2027-01-03 更新）
 
-2027-01-02 最终只读审查（`r5-review-07`，`GPT-6.3-Astra xhigh`）检出的 **5 项边界问题现已全部完成 Shift Left 修复并归档**（提交 `3e72af2`，完整根因与回归细节见 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md) §2.8 与 [`docs/INVARIANTS.md`](./INVARIANTS.md)）。随后 `a77ade8`（历史版本原始修改时间保留 Scheme A，测试达 `611 / 611`）、`fce3b34`（Android `.NET 10 MAUI` Material Design 3 客户端及 7 目标 CI 矩阵，测试达 `687 / 687`）、`d1c4154`（`v0.2.0` 版本号与双语发布说明）以及 3 项 CI 根因修复（`258b2e8`、`ec27e56`、`c9d7c41`）均已合并至 `main`，并已正式打标发布 **`v0.2.0`**（Tag `v0.2.0` → `c9d7c41`，GitHub Actions Run [`#53316815274`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53316815274) **7/7 全绿**，全部 14 项资产与双语说明上线；本机 Windows Release 全套门禁 **687 / 687 通过**，`568 Core + 79 App + 7 CLI + 33 Mobile`，Debug/Release 均 0 警告 0 错误）：
+2027-01-02 最终只读审查（`r5-review-07`，发现：`Codex / GPT-6.3-Astra xhigh`，记录于 `00b4f7f`）检出的 **5 项边界问题现已全部完成 Shift Left 修复并归档**（修复与双轮独立复审：`Antigravity / Gemini Neon (High)` Swarm，同步修复首轮独立复审检出的 2 项 LOW，提交 `91ad647`，完整根因与回归细节见 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md) §2.8 与 [`docs/INVARIANTS.md`](./INVARIANTS.md)）。随后 `e72cd14`（历史版本原始修改时间保留 Scheme A，实现/复审：`Antigravity / Gemini Neon (High)` Swarm，测试达 `611 / 611`）、`3b57c21`（Android `.NET 10 MAUI` Material Design 3 客户端及 7 目标 CI 矩阵，架构/实现与复审：`Antigravity / Gemini Neon (High)` Swarm，集成联调及 `AndroidPlatformBootstrap` 契约修复：`Antigravity / Claude Opus 5.5 (High)`，测试达 `687 / 687`）、`ad92a40`（`v0.2.0` 版本号与双语发布说明）以及 3 项 CI 根因修复（`9302f2a`、`04e3549`、`2d51a10`，排查与修复：`Antigravity / Gemini Neon (High)`，Swarm 停滞监控：`Gemini Helium (Low)`）均已合并至 `main`，并已正式打标发布 **`v0.2.0`**（Tag `v0.2.0` → `2d51a10`，GitHub Actions Run [`#53316815274`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53316815274) **7/7 全绿**，全部 14 项资产与双语说明上线；本机 Windows Release 全套门禁 **687 / 687 通过**，`568 Core + 79 App + 7 CLI + 33 Mobile`，Debug/Release 均 0 警告 0 错误）：
 
 | ID | 级别 | 位置 | 状态 | 已完成修复与验证摘要 |
 | --- | --- | --- | --- | --- |
@@ -384,7 +384,7 @@ Round 5 和 Review Rounds 1–4 的全部确认问题均已修复（阶段基线
 3. **后续迭代与发版规范**：任何新功能或修复收口时严格执行 [`AGENTS.md`](../AGENTS.md) 的「收尾门禁（Closeout Gate）」与 `scripts/verify.ps1` 全 7 步门禁；发版遵循「先推 `main` 确认全绿 → 再单推 `v*.*.*` 标签」并编写双语 `docs/releases/<tag>.md`。
 
 #### 新对话快速接续提示（可直接复制使用）
-> 请先阅读 `AGENTS.md`、`docs/HANDOVER.md`（第 4、7、8.3、8.4 节）与 `docs/KNOWN_ISSUES.md`。当前 `origin/main`（`HEAD` 为 `c9d7c41`）已正式发布 **`v0.2.0`**（GitHub Actions Run `#53316815274` 7/7 全绿、14 项资产与双语发布说明 `docs/releases/v0.2.0.md` 全部上线），完整包含 Round 5、Review Rounds 1–4、`r5-review-07` 全部 5 项修复（`3e72af2`）、历史版本原始修改时间保留（`a77ade8`）、Android `.NET 10 MAUI` Material Design 3 客户端及 7 目标 CI 矩阵（`fce3b34`）以及 3 项 CI 根因收口（`258b2e8`、`ec27e56`、`c9d7c41`），本机 Windows Release 测试 **687/687** 全绿（568 Core + 79 App + 7 CLI + 33 Mobile），当前零未决代码或 CI 缺陷。请按 `docs/HANDOVER.md` 第 8.4 节推进 `v0.3.0` 后续计划（1. 允许清除历史记录；2. 细分 Android `arm64-v8a`/`armeabi-v7a`/`x86_64` 平台包；3. 为 Linux 与 macOS 实现 M3 风格图形化界面；4. 添加脱敏调试日志），收口时严格遵守 `AGENTS.md` 收尾门禁与 `scripts/verify.ps1` 全 7 步检查。
+> 请先阅读 `AGENTS.md`、`docs/HANDOVER.md`（第 4、7、8.3、8.4 节）与 `docs/KNOWN_ISSUES.md`。当前 `origin/main` 已正式发布 **`v0.2.0`**（Tag `v0.2.0` → `2d51a10`，GitHub Actions Run `#53316815274` 7/7 全绿、14 项资产与双语发布说明 `docs/releases/v0.2.0.md` 全部上线），完整包含 Round 5、Review Rounds 1–4（`beb7cf3`）、`r5-review-07` 全部 5 项修复（`91ad647`）、历史版本原始修改时间保留（`e72cd14`）、Android `.NET 10 MAUI` Material Design 3 客户端及 7 目标 CI 矩阵（`3b57c21`）、3 项 CI 根因收口（`9302f2a`、`04e3549`、`2d51a10`）以及后续收尾门禁、历史脱敏与模型溯源治理（`d2acd01`、`4b990f4`、`4a0b162` 等），本机 Windows Release 测试 **687/687** 全绿（568 Core + 79 App + 7 CLI + 33 Mobile），当前零未决代码或 CI 缺陷。请按 `docs/HANDOVER.md` 第 8.4 节推进 `v0.3.0` 后续计划（1. 允许清除历史记录；2. 细分 Android `arm64-v8a`/`armeabi-v7a`/`x86_64` 平台包；3. 为 Linux 与 macOS 实现 M3 风格图形化界面；4. 添加脱敏调试日志），收口时严格遵守 `AGENTS.md` 全部 6 项收尾门禁与 `scripts/verify.ps1` 全 7 步检查，并务必将本次审查/缺陷发现模型与修复/实现模型显式登记至 `docs/AUDIT_LOG.md`。
 
 #### Windows 提交前行尾复核命令
 ```powershell
@@ -426,7 +426,7 @@ git status --short
 
 ### 8.3 Android 平台演进（`.NET 10 MAUI` Material Design 3 已随 `v0.2.0` 正式打包上线）
 
-已完成全部 4 项 Android 架构落地、Review Round 1 全部 6 项复审修复、历史版本原始修改时间保留以及 Android `NU1608` 零外部 AndroidX 改造（`a77ade8`、`fce3b34`、`258b2e8`），并在本机 Windows Release 全套门禁通过 **687 / 687** 测试（`568 Core + 79 App + 7 CLI + 33 Mobile`），且 `build-android` CI 作业已于 `v0.2.0` Run `#53316815274` 绿灯产出并发布 `WorkshopVault-android.apk`（`38,560,378` B）：
+已完成全部 4 项 Android 架构落地、集成联调契约修复、Review Round 1 全部 6 项复审修复、历史版本原始修改时间保留以及 Android `NU1608` 零外部 AndroidX 改造（`e72cd14`、`3b57c21`、`9302f2a`；架构调研与三路并行实现：`Antigravity / Gemini Neon (High)` Swarm；集成联调及 `AndroidPlatformBootstrap` 契约缺陷发现与修复：`Antigravity / Claude Opus 5.5 (High)`；Review Round 1 发现与修复、第 2–3 轮复审及 `NU1608` 根因修复：`Antigravity / Gemini Neon (High)` Swarm），并在本机 Windows Release 全套门禁通过 **687 / 687** 测试（`568 Core + 79 App + 7 CLI + 33 Mobile`），且 `build-android` CI 作业已于 `v0.2.0` Run `#53316815274` 绿灯产出并发布 `WorkshopVault-android.apk`（`38,560,378` B）：
 
 1. **Android `.NET 10 MAUI` Material Design 3 客户端与纯 `net10.0` 移动端核心**：
    - 新增 `src/WorkshopVault.Mobile.Core/`（纯 `net10.0`：`AndroidKeystoreCredentialStore`、`SafExportService`、异步 ViewModels 与内置许可证）与 `tests/WorkshopVault.Mobile.Tests/`（**33 项单测**：17 项 Keystore + 5 项 SAF + 11 项 ViewModels 与许可证），均已纳入主 `WorkshopVault.sln`、`scripts/verify.ps1` 及 Windows/Linux/macOS CI 门禁；
