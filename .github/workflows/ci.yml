@@ -567,12 +567,27 @@ jobs:
           PY
 
           project_version="$(python3 -c 'import sys, xml.etree.ElementTree as ET; r = ET.parse("Directory.Build.props").getroot(); v = [e.text.strip() for e in r.findall("./PropertyGroup/Version") if e.text and e.text.strip()]; sys.exit(f"Expected 1 <Version>, found {len(v)}") if len(v) != 1 else print(v[0])')"
-          expected_version="WorkshopVault ${project_version}"
-          pub_out="$(dotnet dist-cli-cross/WorkshopVault.Cli.dll --version)"
-          if [[ "${pub_out}" != "${expected_version}" ]]; then
-            echo "::error::Cross-published CLI payload --version returned '${pub_out}', expected '${expected_version}'."
-            exit 1
-          fi
+          python3 - dist-cli-cross "${CROSS_RID}" "${project_version}" <<'PY'
+          import json, pathlib, sys
+
+          root = pathlib.Path(sys.argv[1])
+          rid = sys.argv[2]
+          version = sys.argv[3]
+          for name in ("WorkshopVault.Cli", "WorkshopVault.Cli.dll", "WorkshopVault.Cli.deps.json", "WorkshopVault.Cli.runtimeconfig.json"):
+              path = root / name
+              if not path.is_file() or path.stat().st_size == 0:
+                  sys.exit(f"Missing or empty cross-published file: {path}")
+
+          deps = json.loads((root / "WorkshopVault.Cli.deps.json").read_text(encoding="utf-8"))
+          target_name = (deps.get("runtimeTarget") or {}).get("name") or ""
+          if not target_name.endswith("/" + rid):
+              sys.exit(f"Unexpected deps.json runtimeTarget '{target_name}' (expected suffix '/{rid}')")
+          target_entries = (deps.get("targets") or {}).get(target_name) or {}
+          expected_pkg = f"WorkshopVault.Cli/{version}"
+          if expected_pkg not in target_entries:
+              sys.exit(f"Expected '{expected_pkg}' in deps.json targets['{target_name}']")
+          print(f"Verified cross-published CLI metadata: {expected_pkg} ({target_name})")
+          PY
 
           archive_name="workshopvault-cli-${CROSS_RID}.tar.gz"
           COPYFILE_DISABLE=1 tar -czf "dist-cross/${archive_name}" -C dist-cli-cross .
