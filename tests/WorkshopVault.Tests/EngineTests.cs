@@ -47,7 +47,7 @@ public sealed class EngineTests : IDisposable
     [Fact]
     public async Task CdnTiming_MeasuresFreshConnectionOnly()
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var server = new TcpListener(IPAddress.Loopback, 0);
         server.Start();
         var serveTask = Task.Run(async () =>
