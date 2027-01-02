@@ -35,6 +35,7 @@ public sealed class AppSettings
     public string? ProxyUrl { get; set; }
     public string? BasisDirectory { get; set; }
     public bool WriteMetadataSidecar { get; set; } = true;
+    public bool PreserveTimestamps { get; set; } = true;
     public bool AutoLoginWithSavedAccount { get; set; } = true;
     public string? DataDirectory { get; set; }
     public List<string> RecentQueries { get; set; } = [];
@@ -57,6 +58,7 @@ public sealed class AppSettings
         ProxyUrl = ProxyUrl,
         BasisDirectory = BasisDirectory,
         WriteMetadataSidecar = WriteMetadataSidecar,
+        PreserveTimestamps = PreserveTimestamps,
         AutoLoginWithSavedAccount = AutoLoginWithSavedAccount,
         DataDirectory = DataDirectory,
         RecentQueries = [.. RecentQueries]

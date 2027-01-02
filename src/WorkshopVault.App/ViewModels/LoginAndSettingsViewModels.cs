@@ -234,6 +234,7 @@ public sealed class SettingsViewModel : ObservableObject
     private string _proxyUrl;
     private string _basisDirectory;
     private bool _writeMetadataSidecar;
+    private bool _preserveTimestamps;
     private bool _autoLoginWithSavedAccount;
     private string? _validationError;
     private string _cacheStatusText = "";
@@ -251,6 +252,7 @@ public sealed class SettingsViewModel : ObservableObject
         _proxyUrl = current.ProxyUrl ?? "";
         _basisDirectory = current.BasisDirectory ?? "";
         _writeMetadataSidecar = current.WriteMetadataSidecar;
+        _preserveTimestamps = current.PreserveTimestamps;
         _autoLoginWithSavedAccount = current.AutoLoginWithSavedAccount;
     }
 
@@ -388,6 +390,12 @@ public sealed class SettingsViewModel : ObservableObject
         set => SetProperty(ref _writeMetadataSidecar, value);
     }
 
+    public bool PreserveTimestamps
+    {
+        get => _preserveTimestamps;
+        set => SetProperty(ref _preserveTimestamps, value);
+    }
+
     public bool AutoLoginWithSavedAccount
     {
         get => _autoLoginWithSavedAccount;
@@ -445,6 +453,7 @@ public sealed class SettingsViewModel : ObservableObject
             ProxyUrl = ProxyUrl,
             BasisDirectory = BasisDirectory,
             WriteMetadataSidecar = WriteMetadataSidecar,
+            PreserveTimestamps = PreserveTimestamps,
             AutoLoginWithSavedAccount = AutoLoginWithSavedAccount,
             DataDirectory = _original.DataDirectory,
             RecentQueries = [.. _original.RecentQueries]

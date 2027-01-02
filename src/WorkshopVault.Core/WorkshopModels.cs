@@ -152,7 +152,8 @@ public sealed record DownloadRequest(
     bool ReuseSiblingVersions = true,
     bool WriteMetadataSidecar = true,
     bool VerifyAfterDownload = false,
-    bool UseExactOutputPath = false);
+    bool UseExactOutputPath = false,
+    bool PreserveTimestamps = true);
 
 public sealed record DownloadResult(
     ulong PublishedFileId,

@@ -39,9 +39,11 @@ public static class LegacyDownloader
     public static Task<(string FilePath, long BytesDownloaded, long BytesReused, long ElapsedMs)> DownloadAsync(
         HttpClient httpClient, ulong publishedFileId, string fileUrl, string destinationDirectory,
         string? suggestedFileName, ulong maxBytes, bool resume, bool allowHttpForTesting = false,
-        IProgress<DownloadProgress>? progress = null, CancellationToken ct = default) =>
+        IProgress<DownloadProgress>? progress = null, CancellationToken ct = default,
+        DateTimeOffset? fallbackLastModifiedUtc = null, bool preserveTimestamps = true) =>
         DownloadCoreAsync(httpClient, publishedFileId, fileUrl, destinationDirectory, suggestedFileName,
-            maxBytes, resume, openLock: null, allowHttpForTesting, progress, ct);
+            maxBytes, resume, openLock: null, allowHttpForTesting, progress, ct,
+            fallbackLastModifiedUtc, preserveTimestamps);
 
     internal static async Task<(string FilePath, long BytesDownloaded, long BytesReused, long ElapsedMs)> DownloadCoreAsync(
         HttpClient httpClient,
@@ -54,7 +56,31 @@ public static class LegacyDownloader
         Func<FileStream>? openLock,
         bool allowHttpForTesting = false,
         IProgress<DownloadProgress>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        DateTimeOffset? fallbackLastModifiedUtc = null,
+        bool preserveTimestamps = true)
+    {
+        var result = await DownloadInternalAsync(
+            httpClient, publishedFileId, fileUrl, destinationDirectory, suggestedFileName,
+            maxBytes, resume, openLock, allowHttpForTesting, progress, ct,
+            fallbackLastModifiedUtc, preserveTimestamps).ConfigureAwait(false);
+        return (result.FilePath, result.BytesDownloaded, result.BytesReused, result.ElapsedMs);
+    }
+
+    internal static async Task<(string FilePath, long BytesDownloaded, long BytesReused, long ElapsedMs, DateTimeOffset? AppliedLastModifiedUtc)> DownloadInternalAsync(
+        HttpClient httpClient,
+        ulong publishedFileId,
+        string fileUrl,
+        string destinationDirectory,
+        string? suggestedFileName,
+        ulong maxBytes,
+        bool resume,
+        Func<FileStream>? openLock,
+        bool allowHttpForTesting = false,
+        IProgress<DownloadProgress>? progress = null,
+        CancellationToken ct = default,
+        DateTimeOffset? fallbackLastModifiedUtc = null,
+        bool preserveTimestamps = true)
     {
         if (!Uri.TryCreate(fileUrl, UriKind.Absolute, out var uri))
             throw new WorkshopException(WorkshopErrorKind.LegacyNoUrl, "Legacy item has an invalid download URL.", publishedFileId: publishedFileId);
@@ -69,6 +95,7 @@ public static class LegacyDownloader
         var originalHash = UrlDigest(uri);
         var timer = Stopwatch.StartNew();
         long lastReport = -1, reused = 0, position = 0;
+        DateTimeOffset? appliedLastModifiedUtc = null;
 
         WorkshopException NetworkError(string message) =>
             new(WorkshopErrorKind.NetworkError, message, publishedFileId: publishedFileId);
@@ -100,11 +127,13 @@ public static class LegacyDownloader
             var published = false;
             var dirty = false;
             Representation? current = null;
+            DateTimeOffset? responseLastModified = null;
 
             void Invalidate()
             {
                 dirty = false;
                 current = null;
+                responseLastModified = null;
                 if (resume) directory.Delete(meta);
             }
 
@@ -141,6 +170,7 @@ public static class LegacyDownloader
                         total = end = headers.ContentLength;
                         if (total.HasValue) CheckSize(total.Value);
                         Invalidate(); // Never change a byte until the old binding is gone.
+                        responseLastModified = TryGetValidLastModified(headers);
                         local.SetLength(0);
                         local.Position = position = reused = 0;
                         if (resume && ExtractValidator(response) is { } validator)
@@ -172,6 +202,9 @@ public static class LegacyDownloader
                         if (current.Total is { } known && known != length)
                             throw NetworkError("Inconsistent legacy Content-Range total.");
                         total = length;
+
+                        if (TryGetValidLastModified(headers) is { } rangeLastModified)
+                            responseLastModified = rangeLastModified;
 
                         if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
                         {
@@ -217,8 +250,10 @@ public static class LegacyDownloader
                 }
 
                 ct.ThrowIfCancellationRequested();
+                var effectiveLastModified = ResolveLegacyTimestamp(preserveTimestamps, responseLastModified, fallbackLastModifiedUtc);
                 Invalidate();
-                directory.Publish(local, stage, fileName, position);
+                directory.Publish(local, stage, fileName, position, effectiveLastModified);
+                appliedLastModifiedUtc = effectiveLastModified;
                 published = true;
             }
             catch
@@ -250,7 +285,31 @@ public static class LegacyDownloader
         }
 
         Report(position, complete: true);
-        return (Path.Combine(destinationDirectory, fileName), position - reused, reused, timer.ElapsedMilliseconds);
+        return (Path.Combine(destinationDirectory, fileName), position - reused, reused, timer.ElapsedMilliseconds, appliedLastModifiedUtc);
+    }
+
+    private static DateTimeOffset? TryGetValidLastModified(HttpContentHeaders headers)
+    {
+        // Read NonValidated rather than typed headers.LastModified so we never mutate the raw header
+        // representation before ExtractValidator checks strict RFC 9110 HTTP-date formatting.
+        var raw = SingleHeader(headers, "Last-Modified");
+        return TryParseStrictHttpDate(raw, out var lm) && lm > DateTimeOffset.UnixEpoch
+            ? lm.ToUniversalTime()
+            : null;
+    }
+
+    internal static DateTimeOffset? ResolveLegacyTimestamp(
+        bool preserveTimestamps,
+        DateTimeOffset? responseLastModifiedUtc,
+        DateTimeOffset? fallbackLastModifiedUtc)
+    {
+        if (!preserveTimestamps)
+            return null;
+        if (responseLastModifiedUtc is { } resp && resp > DateTimeOffset.UnixEpoch)
+            return resp.ToUniversalTime();
+        if (fallbackLastModifiedUtc is { } fallback && fallback > DateTimeOffset.UnixEpoch)
+            return fallback.ToUniversalTime();
+        return null;
     }
 
     private static string UrlDigest(Uri uri) =>
@@ -568,7 +627,7 @@ public static class LegacyDownloader
             }
         }
 
-        public void Publish(FileStream stream, string stage, string destination, long expectedLength)
+        public void Publish(FileStream stream, string stage, string destination, long expectedLength, DateTimeOffset? lastWriteTimeUtc = null)
         {
             stream.Flush();
             CheckFile(destination);
@@ -578,6 +637,8 @@ public static class LegacyDownloader
                 Unix.VerifyBinding(stream.SafeFileHandle, Full(stage));
             }
             if (stream.Length != expectedLength) throw new IOException("Legacy file length changed before publication.");
+            if (lastWriteTimeUtc is { } ts && ts > DateTimeOffset.UnixEpoch)
+                FileMaterializer.TrySetFileLastWriteTimeUtc(stream.SafeFileHandle, ts);
             if (OperatingSystem.IsWindows()) Windows.Rename(stream.SafeFileHandle, Full(destination));
             else if (Unix.RenameAt(Parent, stage, Parent, destination) != 0) throw NativeError();
         }

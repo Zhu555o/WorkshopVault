@@ -124,6 +124,11 @@
                                 </CheckBox>
 
                                 <CheckBox Style="{StaticResource M3SwitchCheckBox}"
+                                          IsChecked="{Binding PreserveTimestamps}" Margin="0,0,0,8">
+                                    <TextBlock Text="下载后保留创意工坊历史版本的原始修改时间" FontSize="13" />
+                                </CheckBox>
+
+                                <CheckBox Style="{StaticResource M3SwitchCheckBox}"
                                           IsChecked="{Binding AutoLoginWithSavedAccount}">
                                     <TextBlock Text="启动查询时自动使用本机已保存的 Steam 登录凭据" FontSize="13" />
                                 </CheckBox>

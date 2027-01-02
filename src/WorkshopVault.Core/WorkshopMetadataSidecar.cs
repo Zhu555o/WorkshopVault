@@ -15,15 +15,31 @@ public static class WorkshopMetadataSidecarStore
 
     public static string GetPath(string folderPath) => Path.Combine(folderPath, FileName);
 
-    public static async Task<string> WriteAsync(string folderPath, WorkshopMetadataSidecar sidecar, CancellationToken ct = default)
+    public static async Task<string> WriteAsync(
+        string folderPath,
+        WorkshopMetadataSidecar sidecar,
+        CancellationToken ct = default,
+        DateTimeOffset? lastWriteTimeUtc = null)
     {
         Directory.CreateDirectory(folderPath);
+        if ((File.GetAttributes(folderPath) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+            throw new IOException($"Refusing to write metadata sidecar into a reparse point or non-directory: '{folderPath}'.");
+
         var targetPath = GetPath(folderPath);
+        if (File.Exists(targetPath) && (File.GetAttributes(targetPath) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException($"Refusing to overwrite a symlink/reparse point metadata sidecar: '{targetPath}'.");
+
         var tempPath = targetPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             var bytes = JsonSerializer.SerializeToUtf8Bytes(sidecar, JsonOptions);
-            await File.WriteAllBytesAsync(tempPath, bytes, ct);
+            await using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous))
+            {
+                await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
+                await stream.FlushAsync(ct).ConfigureAwait(false);
+                if (lastWriteTimeUtc is { } ts && ts > DateTimeOffset.UnixEpoch)
+                    Engine.FileMaterializer.TrySetFileLastWriteTimeUtc(stream.SafeFileHandle, ts);
+            }
             File.Move(tempPath, targetPath, overwrite: true);
             return targetPath;
         }

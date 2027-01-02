@@ -57,10 +57,10 @@ internal static class CliHelp
             "details" or "info" => "details <id-or-url...> [global options]\nAccepts numeric IDs, Workshop URLs, steam:// URIs, or ws:<id>.",
             "history" => "history <id-or-url> [--limit N] [--offset N] [--all] [--refresh]\n--all caches the entire history locally; --refresh bypasses the cache TTL.",
             "search" => "search <id-or-url> <query> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--limit N] [--offset N] [--refresh]",
-            "download" or "dl" => "download <id-or-url...> [--manifest <id> | --index <n> | --latest] [--out <dir>] [--template <tpl>] [--basis <dir>] [--no-sidecar] [--appid <id>]\nTemplate tokens: {id}, {title}, {manifest}, {date}, {appid} (supports '/' subfolders).",
+            "download" or "dl" => "download <id-or-url...> [--manifest <id> | --index <n> | --latest] [--out <dir>] [--template <tpl>] [--basis <dir>] [--no-sidecar] [--preserve-timestamps | --no-preserve-timestamps] [--appid <id>]\nTemplate tokens: {id}, {title}, {manifest}, {date}, {appid} (supports '/' subfolders).",
             "compare" or "diff" => "compare <id-or-url> --base <manifest> --target <manifest> [--max-paths N] [--appid <id>]",
             "verify" => "verify <id-or-url> --manifest <id> --dir <path> [--check-extra] [--appid <id>]",
-            "collection" => "collection <id-or-url> [--download --out <dir> --template <tpl> --basis <dir> --no-sidecar --appid <id>]",
+            "collection" => "collection <id-or-url> [--download --out <dir> --template <tpl> --basis <dir> --no-sidecar --preserve-timestamps|--no-preserve-timestamps --appid <id>]",
             "login" => "login [--qr | --username <user>] [--remember]\n--remember saves the Steam refresh token in the OS credential store (Windows DPAPI / Linux Secret Service / macOS Keychain).",
             _ => null
         };

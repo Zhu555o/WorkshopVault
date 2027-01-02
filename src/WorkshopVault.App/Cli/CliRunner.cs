@@ -186,6 +186,7 @@ public sealed class CliRunner
             folderTemplate = settings.FolderTemplate,
             proxyUrl = options.ProxyUrl,
             maxDownloadGb = Math.Round(options.MaxTotalBytes / (double)(1L << 30), 2),
+            preserveTimestamps = settings.PreserveTimestamps,
             autoLogin = settings.AutoLoginWithSavedAccount
         };
 
@@ -205,6 +206,7 @@ public sealed class CliRunner
             output.Line($"Folder template   : {data.folderTemplate}");
             output.Line($"Proxy             : {data.proxyUrl ?? "(system)"}");
             output.Line($"Max download size : {data.maxDownloadGb:0.##} GB");
+            output.Line($"Preserve mtime    : {(data.preserveTimestamps ? "enabled" : "disabled")}");
         }
         return CliExitCodes.Success;
     }
@@ -501,7 +503,8 @@ public sealed class CliRunner
                 Resume: true,
                 BasisFolder: basis,
                 ReuseSiblingVersions: true,
-                WriteMetadataSidecar: !o.NoSidecar && settings.WriteMetadataSidecar));
+                WriteMetadataSidecar: !o.NoSidecar && settings.WriteMetadataSidecar,
+                PreserveTimestamps: o.PreserveTimestamps ?? settings.PreserveTimestamps));
         }
 
         var consoleProgress = new ConsoleProgress(
@@ -660,7 +663,8 @@ public sealed class CliRunner
                 AppIdOverride: o.AppId,
                 BasisFolder: basis,
                 ReuseSiblingVersions: true,
-                WriteMetadataSidecar: !o.NoSidecar && settings.WriteMetadataSidecar));
+                WriteMetadataSidecar: !o.NoSidecar && settings.WriteMetadataSidecar,
+                PreserveTimestamps: o.PreserveTimestamps ?? settings.PreserveTimestamps));
         }
 
         var progress = new ConsoleProgress(

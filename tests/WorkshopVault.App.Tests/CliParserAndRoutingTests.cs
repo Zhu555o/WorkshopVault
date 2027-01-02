@@ -60,6 +60,25 @@ public sealed class CliParserAndRoutingTests
     }
 
     [Fact]
+    public void Parse_PreserveTimestampsFlags_DefaultOverrideAndConflict()
+    {
+        var omitted = CliParser.Parse(["download", "2009463077"]);
+        Assert.True(omitted.Success, omitted.Error);
+        Assert.Null(omitted.Options!.PreserveTimestamps);
+
+        var disabled = CliParser.Parse(["download", "2009463077", "--no-preserve-timestamps"]);
+        Assert.True(disabled.Success, disabled.Error);
+        Assert.False(disabled.Options!.PreserveTimestamps);
+
+        var enabled = CliParser.Parse(["download", "2009463077", "--preserve-timestamps"]);
+        Assert.True(enabled.Success, enabled.Error);
+        Assert.True(enabled.Options!.PreserveTimestamps);
+
+        var conflict = CliParser.Parse(["download", "2009463077", "--preserve-timestamps", "--no-preserve-timestamps"]);
+        Assert.False(conflict.Success);
+    }
+
+    [Fact]
     public void Parse_HelpWithTopic_PreservesTopic()
     {
         var r = CliParser.Parse(["download", "--help"]);

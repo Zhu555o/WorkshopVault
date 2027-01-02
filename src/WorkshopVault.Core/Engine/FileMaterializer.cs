@@ -224,10 +224,14 @@ public static class FileMaterializer
         Action<int>? onBytesReused = null,
         TransferWindow? sharedWindow = null,
         IReadOnlySet<string>? repairNames = null,
-        PublicCache? cache = null)
+        PublicCache? cache = null,
+        DateTimeOffset? lastWriteTimeUtc = null)
     {
         var opts = options ?? DefaultOptions;
         var plan = PlanFiles(outputRoot, files, opts, allowExistingRoot: false);
+        DateTimeOffset? targetTimestamp = lastWriteTimeUtc is { } ts && ts > DateTimeOffset.UnixEpoch
+            ? ts.ToUniversalTime()
+            : null;
 
         if (repairNames != null)
         {
@@ -350,15 +354,116 @@ public static class FileMaterializer
                 foreach (var src in openSources) src.Dispose();
             }
 
-            await using var stream = new FileStream(handle, FileAccess.Read, bufferSize: 65536, isAsync: true);
-            stream.Position = 0;
-            if (file.TotalSize == 0 && file.Chunks.Count == 0 && stream.Length == 0 && file.FileHash!.All(b => b == 0))
-                return;
+            await using (var stream = new FileStream(handle, FileAccess.Read, bufferSize: 65536, isAsync: true))
+            {
+                stream.Position = 0;
+                var isEmptySentinel = file.TotalSize == 0 && file.Chunks.Count == 0 && stream.Length == 0 && file.FileHash!.All(b => b == 0);
+                if (!isEmptySentinel)
+                {
+                    var actualHash = await SHA1.HashDataAsync(stream, fileToken);
+                    if (!actualHash.SequenceEqual(file.FileHash!))
+                        throw new InvalidDataException($"Final SHA-1 verification failed for '{file.FileName}'.");
+                }
 
-            var actualHash = await SHA1.HashDataAsync(stream, fileToken);
-            if (!actualHash.SequenceEqual(file.FileHash!))
-                throw new InvalidDataException($"Final SHA-1 verification failed for '{file.FileName}'.");
+                // FileStream(SafeFileHandle, ...) disposes handle when the stream closes, so set mtime
+                // on the open handle before leaving the using block.
+                if (targetTimestamp.HasValue)
+                    TrySetFileLastWriteTimeUtc(handle, targetTimestamp.Value);
+            }
         });
+
+        if (targetTimestamp.HasValue)
+            ApplyDirectoryTimestampsBottomUp(outputRoot, targetTimestamp.Value);
+    }
+
+    internal static bool TrySetFileLastWriteTimeUtc(SafeFileHandle handle, DateTimeOffset lastWriteTimeUtc)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        if (lastWriteTimeUtc <= DateTimeOffset.UnixEpoch)
+            return false;
+
+        try
+        {
+            File.SetLastWriteTimeUtc(handle, lastWriteTimeUtc.UtcDateTime);
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Applies <paramref name="lastWriteTimeUtc"/> to ordinary (non-symlink/non-reparse-point)
+    /// subdirectories and <paramref name="rootDirectory"/> bottom-up (deepest subdirectories first,
+    /// root last). Never traverses or stamps symlinks/reparse points, and stays fail-safe if a
+    /// restricted filesystem rejects directory mtime updates.
+    /// </summary>
+    public static void ApplyDirectoryTimestampsBottomUp(string rootDirectory, DateTimeOffset lastWriteTimeUtc)
+    {
+        if (lastWriteTimeUtc <= DateTimeOffset.UnixEpoch || string.IsNullOrWhiteSpace(rootDirectory))
+            return;
+        if (!IsOrdinaryDirectory(rootDirectory))
+            return;
+
+        var discovered = new List<string>();
+        var pending = new Queue<string>();
+        pending.Enqueue(rootDirectory);
+
+        while (pending.Count > 0)
+        {
+            var current = pending.Dequeue();
+            if (!IsOrdinaryDirectory(current))
+                continue;
+
+            discovered.Add(current);
+            try
+            {
+                foreach (var child in Directory.EnumerateDirectories(current))
+                {
+                    if (IsOrdinaryDirectory(child))
+                        pending.Enqueue(child);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        // BFS discovers shallower directories before deeper ones; reverse iteration stamps deepest first, root last.
+        for (var i = discovered.Count - 1; i >= 0; i--)
+            TrySetDirectoryLastWriteTimeUtc(discovered[i], lastWriteTimeUtc);
+    }
+
+    internal static bool TrySetDirectoryLastWriteTimeUtc(string directoryPath, DateTimeOffset lastWriteTimeUtc)
+    {
+        if (lastWriteTimeUtc <= DateTimeOffset.UnixEpoch || string.IsNullOrWhiteSpace(directoryPath))
+            return false;
+
+        try
+        {
+            if (!IsOrdinaryDirectory(directoryPath))
+                return false;
+            Directory.SetLastWriteTimeUtc(directoryPath, lastWriteTimeUtc.UtcDateTime);
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsOrdinaryDirectory(string path)
+    {
+        try
+        {
+            var attrs = File.GetAttributes(path);
+            return (attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

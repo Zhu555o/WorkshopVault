@@ -925,7 +925,8 @@ public sealed class MainViewModel : ObservableObject
             Resume: true,
             BasisFolder: _settings.BasisDirectory,
             ReuseSiblingVersions: true,
-            WriteMetadataSidecar: _settings.WriteMetadataSidecar);
+            WriteMetadataSidecar: _settings.WriteMetadataSidecar,
+            PreserveTimestamps: _settings.PreserveTimestamps);
 
         var row = new DownloadTaskRow(req, details.Title, effectiveManifest);
         DownloadQueue.Add(row);

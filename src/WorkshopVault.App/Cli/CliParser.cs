@@ -70,6 +70,7 @@ public sealed class CliOptions
     public string? Template { get; set; }
     public string? BasisDir { get; set; }
     public bool NoSidecar { get; set; }
+    public bool? PreserveTimestamps { get; set; }
     public uint? AppId { get; set; }
     public ulong? BaseManifest { get; set; }
     public ulong? TargetManifest { get; set; }
@@ -127,7 +128,8 @@ public static class CliParser
     private static readonly HashSet<string> SwitchFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "--json", "--ndjson", "--account", "--anonymous", "--all", "--refresh", "--latest",
-        "--no-sidecar", "--check-extra", "--download", "--qr", "--remember",
+        "--no-sidecar", "--preserve-timestamps", "--no-preserve-timestamps",
+        "--check-extra", "--download", "--qr", "--remember",
         "--help", "-h", "-?", "/?", "--version", "-v", "--licenses"
     };
 
@@ -188,6 +190,16 @@ public static class CliParser
                     case "--refresh": o.Refresh = true; break;
                     case "--latest": o.Latest = true; break;
                     case "--no-sidecar": o.NoSidecar = true; break;
+                    case "--preserve-timestamps":
+                        if (o.PreserveTimestamps == false)
+                            return CliParseResult.Fail("Options '--preserve-timestamps' and '--no-preserve-timestamps' cannot be combined.");
+                        o.PreserveTimestamps = true;
+                        break;
+                    case "--no-preserve-timestamps":
+                        if (o.PreserveTimestamps == true)
+                            return CliParseResult.Fail("Options '--preserve-timestamps' and '--no-preserve-timestamps' cannot be combined.");
+                        o.PreserveTimestamps = false;
+                        break;
                     case "--check-extra": o.CheckExtra = true; break;
                     case "--download": o.CollectionDownload = true; break;
                     case "--qr": o.Qr = true; break;

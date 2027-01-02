@@ -44,7 +44,19 @@ public sealed class SettingsAndViewModelTests : IDisposable
             Assert.True(loaded.MaxDownloadGb > 0);
             Assert.Equal("http://127.0.0.1:7890", loaded.ProxyUrl);
             Assert.False(loaded.WriteMetadataSidecar);
+            Assert.True(loaded.PreserveTimestamps);
             Assert.Null(store.LastError);
+
+            // Older settings.json without preserveTimestamps defaults to true.
+            File.WriteAllText(path, """{"outputDirectory":"D:\\LegacyMods","writeMetadataSidecar":true}""");
+            var legacyLoaded = store.Load();
+            Assert.True(legacyLoaded.PreserveTimestamps);
+            Assert.Null(store.LastError);
+
+            // Explicit false round-trips cleanly.
+            legacyLoaded.PreserveTimestamps = false;
+            store.Save(legacyLoaded);
+            Assert.False(store.Load().PreserveTimestamps);
         }
         finally { temp.Delete(recursive: true); }
     }
@@ -55,6 +67,7 @@ public sealed class SettingsAndViewModelTests : IDisposable
         var backend = CreateBackend();
         var store = new SettingsStore(Path.Combine(backend.Options.DataDirectory, "settings.json"));
         var vm = new SettingsViewModel(store, backend, new AppSettings { OutputDirectory = "C:\\Out", FolderTemplate = "{appid}/{id}-{title}-{manifest}" });
+        Assert.True(vm.PreserveTimestamps);
         Assert.Contains("294100", vm.TemplatePreview);
         Assert.Contains("Harmony", vm.TemplatePreview);
 
@@ -63,9 +76,18 @@ public sealed class SettingsAndViewModelTests : IDisposable
         Assert.NotNull(vm.ValidationError);
 
         vm.ProxyUrl = "http://127.0.0.1:7890";
+        vm.PreserveTimestamps = false;
         Assert.True(vm.TrySave());
+        Assert.False(store.Load().PreserveTimestamps);
         vm.ClearHistoryCache();
         Assert.Contains("3", vm.CacheStatusText);
+
+        // MainViewModel forwards PreserveTimestamps from settings to DownloadRequest.
+        var item = FakeWorkshopBackend.MakeItem(2009463077, "Harmony", 9001);
+        var defaultMain = new MainViewModel(backend, store, new AppSettings { OutputDirectory = Path.GetTempPath() }, new FakeUiServices());
+        Assert.True(defaultMain.EnqueueSingle(item, 9001, item.TimeUpdated).Request.PreserveTimestamps);
+        var optOutMain = new MainViewModel(backend, store, new AppSettings { OutputDirectory = Path.GetTempPath(), PreserveTimestamps = false }, new FakeUiServices());
+        Assert.False(optOutMain.EnqueueSingle(item, 9001, item.TimeUpdated).Request.PreserveTimestamps);
     }
 
     [Fact]

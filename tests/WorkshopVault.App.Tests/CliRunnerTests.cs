@@ -54,6 +54,7 @@ public sealed class CliRunnerTests
         using var doc = JsonDocument.Parse(stdout.ToString());
         Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
         Assert.Equal("status", doc.RootElement.GetProperty("command").GetString());
+        Assert.True(doc.RootElement.GetProperty("data").GetProperty("preserveTimestamps").GetBoolean());
     }
 
     [Fact]
@@ -82,6 +83,49 @@ public sealed class CliRunnerTests
         Assert.True(lines.Length >= 3);
         Assert.Contains(lines, l => l.Contains("\"type\":\"progress\"", StringComparison.Ordinal));
         Assert.Contains(lines, l => l.Contains("\"type\":\"result\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Download_PreserveTimestamps_InheritsSettingAndRespectsCliOverride()
+    {
+        // Default setting is true when omitted.
+        var (runner1, _, _, backend1, store1) = Create();
+        Assert.Equal(CliExitCodes.Success, await runner1.RunAsync(["download", "2009463077", "--out", Path.GetTempPath()]));
+        Assert.True(Assert.Single(backend1.DownloadRequests).PreserveTimestamps);
+
+        // Explicit --no-preserve-timestamps overrides default true.
+        var (runner2, _, _, backend2, _) = Create();
+        Assert.Equal(CliExitCodes.Success, await runner2.RunAsync(["download", "2009463077", "--no-preserve-timestamps", "--out", Path.GetTempPath()]));
+        Assert.False(Assert.Single(backend2.DownloadRequests).PreserveTimestamps);
+
+        // Saved setting false is inherited when flag omitted, and overridden by --preserve-timestamps.
+        store1.Save(new AppSettings { PreserveTimestamps = false });
+        backend1.DownloadRequests.Clear();
+        Assert.Equal(CliExitCodes.Success, await runner1.RunAsync(["download", "2009463077", "--out", Path.GetTempPath()]));
+        Assert.False(Assert.Single(backend1.DownloadRequests).PreserveTimestamps);
+
+        backend1.DownloadRequests.Clear();
+        Assert.Equal(CliExitCodes.Success, await runner1.RunAsync(["download", "2009463077", "--preserve-timestamps", "--out", Path.GetTempPath()]));
+        Assert.True(Assert.Single(backend1.DownloadRequests).PreserveTimestamps);
+
+        // Collection --download respects both --preserve-timestamps (overriding saved false)
+        // and --no-preserve-timestamps (overriding saved true).
+        backend1.DownloadRequests.Clear();
+        Assert.Equal(CliExitCodes.Success, await runner1.RunAsync(["collection", "555", "--download", "--preserve-timestamps", "--out", Path.GetTempPath()]));
+        Assert.True(Assert.Single(backend1.DownloadRequests).PreserveTimestamps);
+
+        store1.Save(new AppSettings { PreserveTimestamps = true });
+        backend1.DownloadRequests.Clear();
+        Assert.Equal(CliExitCodes.Success, await runner1.RunAsync(["collection", "555", "--download", "--no-preserve-timestamps", "--out", Path.GetTempPath()]));
+        Assert.False(Assert.Single(backend1.DownloadRequests).PreserveTimestamps);
+
+        // status --json reflects persisted preserveTimestamps = false.
+        store1.Save(new AppSettings { PreserveTimestamps = false });
+        var statusBuf = new StringWriter();
+        var sharedStatusRunner = new CliRunner(statusBuf, TextWriter.Null, TextReader.Null, new ScriptedConsole(), _ => backend1, store1);
+        Assert.Equal(CliExitCodes.Success, await sharedStatusRunner.RunAsync(["status", "--json"]));
+        using var statusDoc = JsonDocument.Parse(statusBuf.ToString());
+        Assert.False(statusDoc.RootElement.GetProperty("data").GetProperty("preserveTimestamps").GetBoolean());
     }
 
     [Fact]

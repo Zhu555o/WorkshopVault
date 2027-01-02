@@ -1005,6 +1005,11 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                         }
                     }
 
+                    var targetTimestamp = ResolveDepotTimestamp(
+                        job.Request.PreserveTimestamps,
+                        job.Selected.UpdatedAt,
+                        manifest.CreationTime);
+
                     try
                     {
                         await FileMaterializer.MaterializeAsync(
@@ -1033,7 +1038,8 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                             n => { lock (sync) tracker.RecordReused(n); },
                             budget,
                             repairNames: null,
-                            cache: session.Cache);
+                            cache: session.Cache,
+                            lastWriteTimeUtc: targetTimestamp);
 
                         ct.ThrowIfCancellationRequested();
                         partial.Publish(overwriteExisting: job.Request.UseExactOutputPath || Directory.Exists(destination));
@@ -1069,8 +1075,11 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                             totalBytes,
                             fileEntries.Length,
                             IsLegacyUgc: false);
-                        metadataPath = await WorkshopMetadataSidecarStore.WriteAsync(destination, sidecar, ct);
+                        metadataPath = await WorkshopMetadataSidecarStore.WriteAsync(destination, sidecar, ct, targetTimestamp);
                     }
+
+                    if (targetTimestamp.HasValue)
+                        FileMaterializer.TrySetDirectoryLastWriteTimeUtc(destination, targetTimestamp.Value);
 
                     if (job.Request.VerifyAfterDownload)
                     {
@@ -1136,7 +1145,7 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             : ResolveOutputDirectory(details, manifestId, details.TimeUpdated, request.OutputDirectory, request.FolderTemplate);
 
         var maxBytes = _options.MaxLegacyFileBytes ?? _options.MaxTotalBytes;
-        var (filePath, downloaded, reused, elapsedMs) = await LegacyDownloader.DownloadAsync(
+        var (filePath, downloaded, reused, elapsedMs, appliedLastModified) = await LegacyDownloader.DownloadInternalAsync(
             _legacyHttp,
             details.PublishedFileId,
             details.FileUrl,
@@ -1144,9 +1153,12 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             details.FileName,
             maxBytes,
             request.Resume,
+            openLock: null,
             allowHttpForTesting: false,
             progress,
-            ct);
+            ct,
+            fallbackLastModifiedUtc: details.TimeUpdated,
+            preserveTimestamps: request.PreserveTimestamps);
 
         string? metaPath = null;
         if (request.WriteMetadataSidecar)
@@ -1165,8 +1177,11 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
                 FileCount: 1,
                 IsLegacyUgc: true,
                 SourceUrl: null);
-            metaPath = await WorkshopMetadataSidecarStore.WriteAsync(destination, sidecar, ct);
+            metaPath = await WorkshopMetadataSidecarStore.WriteAsync(destination, sidecar, ct, appliedLastModified);
         }
+
+        if (!request.UseExactOutputPath && appliedLastModified.HasValue)
+            FileMaterializer.TrySetDirectoryLastWriteTimeUtc(destination, appliedLastModified.Value);
 
         return new DownloadResult(
             details.PublishedFileId,
@@ -1188,6 +1203,21 @@ public sealed class WorkshopVaultClient : IAsyncDisposable
             Switches: 0,
             ConnectMs: null,
             IsLegacyUgc: true);
+    }
+
+    internal static DateTimeOffset? ResolveDepotTimestamp(
+        bool preserveTimestamps,
+        DateTimeOffset revisionUpdatedAt,
+        DateTime manifestCreationTimeUtc)
+    {
+        if (!preserveTimestamps)
+            return null;
+        if (revisionUpdatedAt > DateTimeOffset.UnixEpoch)
+            return revisionUpdatedAt.ToUniversalTime();
+        var utc = manifestCreationTimeUtc.Kind == DateTimeKind.Local
+            ? manifestCreationTimeUtc.ToUniversalTime()
+            : DateTime.SpecifyKind(manifestCreationTimeUtc, DateTimeKind.Utc);
+        return utc > DateTime.UnixEpoch ? new DateTimeOffset(utc) : null;
     }
 
     internal static bool TryValidateLegacyDownload(WorkshopItemDetails details, ulong? requestedManifestId)
