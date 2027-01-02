@@ -56,6 +56,11 @@
    - 仅 `200 OK` 可全量替换（先校验长度上限）；截断或追加前确认旧元数据已删除或不存在，超限、校验器不可用或元数据写入失败同样失效，删除失败立即报错；仅对可验证中断传输写断点。
    - 仅向已记录的最终 URL 发送 `Range` / `If-Range`。存在 ETag 时仅接受可序列化 ASCII 强标签（引号内 `0x21..0x7E` 且排除 `0x22`），无 ETag 时才允许严格原始 HTTP-date 且 `Date - Last-Modified >= 1s`。
    - `206` 与 `416` 从 `Content.Headers.NonValidated` 仅接受单条原始 `Content-Range`（重复/内部非法空白/溢出即失败）。`206` 逐段核验起点、总长与实收字节数（最多 128 次）；`416` 仅接受 `bytes */N`。所有成功路径在同一独占写入句柄上复核最终长度后再发布。
+6. **历史版本原始修改时间保留（默认开启，可关闭）**：
+   - `DownloadRequest.PreserveTimestamps` 与 `AppSettings.PreserveTimestamps` 默认均为 `true`（旧版缺少该键的 `settings.json` 自动默认 `true`）；CLI 通过 `--preserve-timestamps` / `--no-preserve-timestamps`（互斥）按次覆盖设置。
+   - 仅当时间戳严格大于 `DateTimeOffset.UnixEpoch` 时生效（忽略 `MinValue`/`UnixEpoch`/`default`）：Depot 下载优先取 `job.Selected.UpdatedAt`，回退 `DepotManifest.CreationTime`（先规范化为 UTC 再比较 `> DateTime.UnixEpoch`）；旧版 `file_url` UGC 优先取完成响应（`200`/`206`/`416`）中从 `Content.Headers.NonValidated` 严格解析的 `Last-Modified`（严禁提前读取会改写原始头的 `headers.LastModified`），回退 `details.TimeUpdated`。
+   - 所有文件（含 0 字节空文件、`--basis` 复用文件、旧版 UGC 文件及 `.workshopvault-meta.json` 侧车）均在刷新后通过已打开的 `SafeFileHandle` 调用 `FileMaterializer.TrySetFileLastWriteTimeUtc`（`FileMaterializer` 在 `FileStream(handle, ...)` 释放关闭句柄前设置），不跟随符号链接/重解析点；对受限文件系统或超范围时间戳（`UnauthorizedAccessException` / `IOException` / `PlatformNotSupportedException` / `ArgumentOutOfRangeException`）保持降级而不中断已完成下载或破坏旧版断点，但不吞掉 `ObjectDisposedException`。
+   - 目录时间戳经 `FileMaterializer.ApplyDirectoryTimestampsBottomUp` / `TrySetDirectoryLastWriteTimeUtc` 按最深子目录到输出根目录自底向上设置（并在写入 `.workshopvault-meta.json` 后恢复输出目录 mtime）；逐级跳过并拒绝符号链接/重解析点，遇受限文件系统或超范围时间戳时降级不阻断已完成下载；旧版 UGC 在 `UseExactOutputPath == true` 时不修改共享输出目录 mtime。
 
 ---
 
@@ -101,3 +106,24 @@
    - 键盘焦点环采用零布局偏移 `FocusRing` 叠加层（`M3FilledButton` 与选中态 `M3SwitchCheckBox` 使用 `M3OnPrimaryBrush`）。
    - 垂直 `ScrollBar` 保持 WPF `Track` 原生计算：许可证长文本限定 `SystemParameters.VerticalScrollBarButtonHeightKey = 64`（最小滑块 `32px`），短轨道默认 `32`（最小 `16px`），更新说明行最小高度 `120px`。
    - `SettingsViewModel.TryOpenExternalHttpsUrl` 仅允许无控制字符的 `https://` URL；`LoginDialog` 切换页签时调用 `_vm.CancelActive()`；`AvailableManifestIds.Clear()` 前后快照并恢复 `DiffBaseManifest` / `DiffTargetManifest`；空历史遮罩保留 `Margin="0,40,0,0"`；队列报错横幅采用 2 列 `Grid`（`Auto` + `*`）；左侧导航 4 个 `RadioButton` 不设全局 `GroupName`；最小窗口 `1024×680` 保持 0px 溢出。
+
+---
+
+## 5. Android Bionic `libc`、Android Keystore 凭据、SAF 导出与 `.NET 10 MAUI` Material Design 3
+
+涉及文件：`src/WorkshopVault.Core/WorkshopOptions.cs`、`src/WorkshopVault.Core/Auth/PlatformCredentialStores.cs`、`src/WorkshopVault.Core/Engine/LegacyDownloader.cs`、`src/WorkshopVault.Mobile.Core/`、`src/WorkshopVault.Mobile/`
+
+1. **Android 默认数据目录与 Bionic `libc` 路径安全**：
+   - `WorkshopOptions.RegisterAndroidDefaultDataDirectoryProvider` 允许 Android 宿主在启动期注册应用私有数据目录（`Context.FilesDir/WorkshopVault`），未注册时按 `localAppData` → `userProfile` → `tempPath` → `AppContext.BaseDirectory/data` 确定性回退。
+   - `LegacyDownloader` Unix 分支在 32 位架构上区分 x86 `O_LARGEFILE`（`0x8000`）与 ARM `O_LARGEFILE`（`0x20000`）；Linux/Android 中间祖先目录使用 `O_PATH`（`0x200000`，绝不泄漏至 macOS）；Android 沙箱受限祖先遇 `EACCES`/`EPERM` 时使用 SELinux 锚点回退并逐段 `openat` + `O_NOFOLLOW`；仅对 Android 系统别名 `/data/data` → `/data/user/0` 与 `/sdcard` → `/storage/emulated/0` 执行规范化；`VerifyBinding` 对父目录与文件同时复核 `/proc/self/fd` 目标并拒绝带 `" (deleted)"` 后缀的解绑句柄（FUSE 安全）。
+2. **`AndroidKeystoreCredentialStore` 与 `IPlatformCredentialStore` Fail-Closed 桥接**：
+   - `CredentialStoreFactory.RegisterPlatformStoreProvider(Func<string, string?, IPlatformCredentialStore?>, defaultBackendName)` 接收 `(dataDir, credentialFilePath)`；Android 宿主（`AndroidPlatformBootstrap.Initialize()`）将未显式指定文件时映射至 `{dataDir}/accounts/steam-login-v1.enc`。未注册或返回 `null` 时一律 Fail-Closed 为 `UnsupportedCredentialStore`，绝不明文落盘。
+   - `AndroidKeystoreCredentialStore` 实现 `IPlatformCredentialStore`：确定性键别名 `wv-login-v1-{hex16}`（由 `serviceName` + 路径 SHA-256 派生）、硬件 AES-256-GCM 密文格式 `[0x01 | 12B IV | ciphertext+16B tag]`、AAD 绑定 `UTF8("{serviceName}|{KeyAlias}")`、64 KiB 载荷上限、兄弟独占锁 `.wv-login.lock`、`LoadStrict()` 预检与锁内 CAS、拒绝目录占位/重解析点、`0600` 原子临时文件替换、`CryptographicOperations.ZeroMemory` 清零明文，且不向异常消息泄漏原始加密细节或密文片段。`Save()` 在锁前完成参数与 64 KiB 长度预检，并在获取 `.wv-login.lock`、通过 `RejectUnsafeExistingTarget()` 与 CAS `LoadStrict()` 之后再调用 `_cipher.Encrypt(...)`（杜绝 Save-vs-Forget 删键竞态及失败保存提前在 Keystore 生成密钥）。
+   - `AndroidManifest.xml` 强制 `android:allowBackup="false"`、`android:fullBackupContent="false"`、`android:dataExtractionRules="@xml/data_extraction_rules"` 与 `android:usesCleartextTraffic="false"`，阻断云端/ADB 备份与明文 HTTP 流量。
+3. **Android 11+ Scoped Storage 与 `SafExportService` 流式导出**：
+   - 下载与断点续传始终先落盘至应用私有目录（`Context.GetExternalFilesDir(DirectoryDownloads)/WorkshopVault`），无需申请任何外部存储权限，保留 POSIX 增量 Chunk 复用与 SHA-1 校验能力。
+   - 导出至公共共享目录通过系统 SAF（`ACTION_OPEN_DOCUMENT_TREE` + `DocumentFile`）执行；`SafExportService.ExportDirectoryAsync` 使用 80 KiB 缓冲流式复制、逐级拒绝符号链接/重解析点并在打开句柄后复核属性，响应取消令牌；`AndroidSafDocumentTree.OpenWriteFile` 固定向 `DocumentFile.CreateFile("application/octet-stream", name)` 传入通用二进制 MIME，防止 Android `ExternalStorageProvider` 为导出 Mod 文件追加 `.txt` 等额外扩展名。注：应用私有目录保留历史版本的原始修改时间，而经 SAF 导出至共享目录的文件受 Android `DocumentsContract.Document.COLUMN_LAST_MODIFIED` 只读限制使用导出时间。
+4. **`.NET 10 MAUI` Material Design 3 解决方案与共享边界**：
+   - `WorkshopVault.Mobile.Core` 为纯 `net10.0` 类库，链接 `WorkshopVault.App` 的 `Services/{Format,QrAndLicenses,WorkshopBackend}.cs` 与 `Settings/AppSettings.cs` 并嵌入 `LICENSE` 及 `notices/*.txt`，所有移动端 ViewModel、Keystore 契约与 SAF 导出逻辑可在桌面/Linux/macOS 直接通过 `WorkshopVault.Mobile.Tests` 回归验证。
+   - `WorkshopVault.Mobile.csproj`（`net10.0-android`、`UseMaui=true`、`UseMaterial3=true`）**仅**收录于 `WorkshopVault.Mobile.sln`，不加入主 `WorkshopVault.sln`，确保未安装 `maui-android` 工作负载的桌面/Linux/macOS 构建与测试零破坏。
+   - `MobileMainViewModel`、`MobileLoginViewModel`、`MobileSettingsViewModel` 保持与桌面端一致的 `_connectGate` 非匿名 Fail-Closed 重连、`DiffBaseManifest`/`DiffTargetManifest` 空值合并与跨刷新保持（`ComparePage` `Picker` 通过 `SelectedIndexChanged` 解耦避免回写 `null` 或覆盖手动输入）、`MobileAsyncCommand` 全量 `onError` 路由与严格 HTTPS-only 外部链接校验；`LoginPage` 在非忙碌（`!IsBusy`）时始终暴露显式清理/登出入口（已登录显示“退出登录”，匿名态显示“清除已保存凭据”），允许用户在匿名或 Keystore 密文损坏（`HasSavedLogin() == false`）时仍可经确认调用 `ForgetSavedLogin()`；`AndroidMobileUiServices.CopyTextAsync` 经 `MainThread.InvokeOnMainThreadAsync` 切回主线程写入剪贴板。

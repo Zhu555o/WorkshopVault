@@ -72,7 +72,7 @@ jobs:
           if (Test-Path -LiteralPath 'TestResults') {
             Remove-Item -LiteralPath 'TestResults' -Recurse -Force
           }
-          # Collect all three results before failing the step, even if a suite fails.
+          # Collect all four results before failing the step, even if a suite fails.
           $PSNativeCommandUseErrorActionPreference = $false
           dotnet test tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release --no-build --verbosity normal --logger "trx;LogFileName=WorkshopVault.Tests.trx" --results-directory TestResults
           $coreExit = $LASTEXITCODE
@@ -80,7 +80,9 @@ jobs:
           $appExit = $LASTEXITCODE
           dotnet test tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release --no-build --verbosity normal --logger "trx;LogFileName=WorkshopVault.Cli.Tests.trx" --results-directory TestResults
           $cliExit = $LASTEXITCODE
-          exit ($coreExit -bor $appExit -bor $cliExit)
+          dotnet test tests/WorkshopVault.Mobile.Tests/WorkshopVault.Mobile.Tests.csproj -c Release --no-build --verbosity normal --logger "trx;LogFileName=WorkshopVault.Mobile.Tests.trx" --results-directory TestResults
+          $mobileExit = $LASTEXITCODE
+          exit ($coreExit -bor $appExit -bor $cliExit -bor $mobileExit)
 
       - name: Upload test results (TRX)
         if: always()
@@ -314,6 +316,7 @@ jobs:
           dotnet restore src/WorkshopVault.Cli/WorkshopVault.Cli.csproj
           dotnet restore tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj
           dotnet restore tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj
+          dotnet restore tests/WorkshopVault.Mobile.Tests/WorkshopVault.Mobile.Tests.csproj
 
       - name: Build cross-platform CLI and test projects (Release)
         run: |
@@ -321,6 +324,7 @@ jobs:
           dotnet build src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release --no-restore -v minimal
           dotnet build tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release --no-restore -v minimal
           dotnet build tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release --no-restore -v minimal
+          dotnet build tests/WorkshopVault.Mobile.Tests/WorkshopVault.Mobile.Tests.csproj -c Release --no-restore -v minimal
 
       - name: Run cross-platform tests (Release)
         run: |
@@ -328,9 +332,11 @@ jobs:
           rm -rf TestResults
           core_exit=0
           cli_exit=0
+          mobile_exit=0
           dotnet test tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release --no-build --verbosity normal --logger "trx;LogFileName=WorkshopVault.Tests.trx" --results-directory TestResults || core_exit=$?
           dotnet test tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release --no-build --verbosity normal --logger "trx;LogFileName=WorkshopVault.Cli.Tests.trx" --results-directory TestResults || cli_exit=$?
-          exit $((core_exit | cli_exit))
+          dotnet test tests/WorkshopVault.Mobile.Tests/WorkshopVault.Mobile.Tests.csproj -c Release --no-build --verbosity normal --logger "trx;LogFileName=WorkshopVault.Mobile.Tests.trx" --results-directory TestResults || mobile_exit=$?
+          exit $((core_exit | cli_exit | mobile_exit))
 
       - name: Upload test results (TRX)
         if: always()
@@ -602,11 +608,118 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  build-android:
+    name: Build & Package Android APK (net10.0-android)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Configure JDK 21 and install maui-android workload
+        run: |
+          set -euo pipefail
+          if [[ -z "${JAVA_HOME_21_X64:-}" || ! -d "${JAVA_HOME_21_X64}" ]]; then
+            echo "::error::Preinstalled JDK 21 (JAVA_HOME_21_X64) not found on runner."
+            exit 1
+          fi
+          echo "JAVA_HOME=${JAVA_HOME_21_X64}" >> "${GITHUB_ENV}"
+          echo "${JAVA_HOME_21_X64}/bin" >> "${GITHUB_PATH}"
+          "${JAVA_HOME_21_X64}/bin/java" -version
+          dotnet workload install maui-android
+
+      - name: Install Android SDK dependencies and build Release APK
+        run: |
+          set -euo pipefail
+          dotnet build src/WorkshopVault.Mobile/WorkshopVault.Mobile.csproj \
+            -t:InstallAndroidDependencies \
+            -f net10.0-android \
+            -p:AcceptAndroidSDKLicenses=true
+          dotnet build src/WorkshopVault.Mobile/WorkshopVault.Mobile.csproj \
+            -c Release \
+            -f net10.0-android \
+            -p:AndroidPackageFormat=apk \
+            -p:TreatWarningsAsErrors=true
+
+      - name: Verify APK output and generate SHA-256 checksum
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist
+
+          out_dir="src/WorkshopVault.Mobile/bin/Release/net10.0-android"
+          signed_apk="${out_dir}/io.github.zhu555o.workshopvault-Signed.apk"
+          unsigned_apk="${out_dir}/io.github.zhu555o.workshopvault.apk"
+
+          if [[ -f "${signed_apk}" ]]; then
+            source_apk="${signed_apk}"
+          elif [[ -f "${unsigned_apk}" ]]; then
+            source_apk="${unsigned_apk}"
+          else
+            echo "::error::Expected deterministic APK output not found in ${out_dir}:"
+            ls -la "${out_dir}" >&2 || true
+            exit 1
+          fi
+
+          cp -f "${source_apk}" "dist/WorkshopVault-android.apk"
+
+          python3 - "dist/WorkshopVault-android.apk" "WorkshopVault-android.apk" <<'PY'
+          import hashlib, os, pathlib, sys, zipfile
+
+          apk_path = pathlib.Path(sys.argv[1])
+          apk_name = sys.argv[2]
+          size = apk_path.stat().st_size
+          if size <= 0:
+              sys.exit("APK file is empty.")
+
+          with zipfile.ZipFile(apk_path, "r") as zf:
+              names = set(zf.namelist())
+              if "AndroidManifest.xml" not in names:
+                  sys.exit("APK is missing AndroidManifest.xml.")
+              if not any(n.endswith(".dex") for n in names):
+                  sys.exit("APK is missing Dalvik/ART .dex payload.")
+              print(f"Verified APK archive structure: {len(names)} entries, {size} bytes")
+
+          digest = hashlib.sha256(apk_path.read_bytes()).hexdigest()
+          checksum_path = apk_path.with_name(apk_name + ".sha256")
+          checksum_path.write_text(f"{digest}  {apk_name}\n", encoding="utf-8", newline="\n")
+          print(f"{apk_name}: {size} bytes")
+          print(f"SHA-256: {digest}")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as f:
+                  f.write("### Published Artifact (`android-apk`)\n")
+                  f.write(f"- **File**: `{apk_name}` ({size} bytes)\n")
+                  f.write(f"- **SHA-256**: `{digest}`\n")
+          PY
+
+      - name: Upload Android APK artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: workshopvault-android-apk
+          path: |
+            dist/WorkshopVault-android.apk
+            dist/WorkshopVault-android.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
+
   release:
     name: Create GitHub Release
     needs:
       - build-and-test
       - build-and-test-cli
+      - build-android
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -673,6 +786,12 @@ jobs:
           name: workshopvault-cli-osx-x64
           path: dist
 
+      - name: Download Android APK artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: workshopvault-android-apk
+          path: dist
+
       - name: Verify downloaded artifacts and SHA-256 checksums
         run: |
           set -euo pipefail
@@ -689,7 +808,9 @@ jobs:
             workshopvault-cli-osx-arm64.tar.gz \
             workshopvault-cli-osx-arm64.tar.gz.sha256 \
             workshopvault-cli-osx-x64.tar.gz \
-            workshopvault-cli-osx-x64.tar.gz.sha256; do
+            workshopvault-cli-osx-x64.tar.gz.sha256 \
+            WorkshopVault-android.apk \
+            WorkshopVault-android.apk.sha256; do
             test -f "${f}"
           done
           sha256sum -c WorkshopVault.exe.sha256
@@ -698,6 +819,7 @@ jobs:
           sha256sum -c workshopvault-cli-linux-arm64.tar.gz.sha256
           sha256sum -c workshopvault-cli-osx-arm64.tar.gz.sha256
           sha256sum -c workshopvault-cli-osx-x64.tar.gz.sha256
+          sha256sum -c WorkshopVault-android.apk.sha256
 
       - name: Publish GitHub Release and upload assets
         env:
@@ -719,6 +841,8 @@ jobs:
             "dist/workshopvault-cli-osx-arm64.tar.gz.sha256"
             "dist/workshopvault-cli-osx-x64.tar.gz"
             "dist/workshopvault-cli-osx-x64.tar.gz.sha256"
+            "dist/WorkshopVault-android.apk"
+            "dist/WorkshopVault-android.apk.sha256"
           )
           prerelease_flag=()
           if [[ "${RELEASE_TAG}" == *-* ]]; then

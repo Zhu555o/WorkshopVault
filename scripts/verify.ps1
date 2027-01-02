@@ -6,7 +6,7 @@
     依次执行：
     1. 清除当前进程代理环境变量（避免干扰本地环回 HTTP 测试）；
     2. Debug 与 Release 零警告构建（-p:TreatWarningsAsErrors=true）；
-    3. 全量测试套件（Windows 跑 Core/App/CLI 三套，Linux/macOS 跑 Core/CLI 两套）；
+    3. 全量测试套件（Windows 跑 Core/App/CLI/Mobile 四套，Linux/macOS 跑 Core/CLI/Mobile 三套）；
     4. WorkshopVault.Cli 合规冒烟（--version、--licenses 全部许可标记、--gui 退出码 2）；
     5. .github/workflows/ci.yml 严格 YAML 解析与重复键检查；
     6. git diff --check（工作区与暂存区空白/行尾/冲突标记检查）。
@@ -109,7 +109,8 @@ try {
             @(
                 'src/WorkshopVault.Cli/WorkshopVault.Cli.csproj',
                 'tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj',
-                'tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj'
+                'tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj',
+                'tests/WorkshopVault.Mobile.Tests/WorkshopVault.Mobile.Tests.csproj'
             )
         }
 
@@ -133,12 +134,14 @@ try {
             @(
                 'tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj',
                 'tests/WorkshopVault.App.Tests/WorkshopVault.App.Tests.csproj',
-                'tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj'
+                'tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj',
+                'tests/WorkshopVault.Mobile.Tests/WorkshopVault.Mobile.Tests.csproj'
             )
         } else {
             @(
                 'tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj',
-                'tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj'
+                'tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj',
+                'tests/WorkshopVault.Mobile.Tests/WorkshopVault.Mobile.Tests.csproj'
             )
         }
 

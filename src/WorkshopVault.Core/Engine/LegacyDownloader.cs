@@ -487,6 +487,161 @@ public static class LegacyDownloader
         return OutputNaming.IsReservedInternalFileName(name) ? fallback : name;
     }
 
+    private static readonly (string Alias, string Target)[] AndroidSystemAliases =
+    [
+        ("/data/data", "/data/user/0"),
+        ("/sdcard", "/storage/emulated/0")
+    ];
+
+    internal static string CanonicalizePlatformPath(
+        string fullPath,
+        bool isMacOs,
+        bool isAndroid,
+        Func<string, string?>? readLinkTarget = null)
+    {
+        if (isMacOs)
+        {
+            foreach (var alias in new[] { "/var", "/tmp", "/etc" })
+            {
+                if ((fullPath == alias || fullPath.StartsWith(alias + "/", StringComparison.Ordinal)) &&
+                    (readLinkTarget != null ? readLinkTarget(alias) : new DirectoryInfo(alias).LinkTarget) is { } target &&
+                    (target == "private" + alias || target == "/private" + alias))
+                    return "/private" + fullPath;
+            }
+        }
+        else if (isAndroid)
+        {
+            foreach (var (alias, target) in AndroidSystemAliases)
+            {
+                if (fullPath == alias)
+                    return target;
+                if (fullPath.StartsWith(alias + "/", StringComparison.Ordinal))
+                    return target + fullPath[alias.Length..];
+            }
+        }
+
+        return fullPath;
+    }
+
+    internal static int GetUnixBaseOpenFlags(bool isMacOs, Architecture architecture, bool is64BitProcess)
+    {
+        if (isMacOs)
+            return 0x1000000 | 4 | 0x100; // O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW
+
+        var armFlags = architecture is Architecture.Arm or Architecture.Arm64 or Architecture.Ppc64le;
+        var oNoFollow = armFlags ? 0x8000 : 0x20000;
+        var oLargeFile = is64BitProcess ? 0 : (armFlags ? 0x20000 : 0x8000);
+        return 0x80000 | 0x800 | oNoFollow | oLargeFile;
+    }
+
+    internal static int GetUnixDirectoryOpenFlags(bool isMacOs, Architecture architecture, bool is64BitProcess, bool useOPath)
+    {
+        var baseFlags = GetUnixBaseOpenFlags(isMacOs, architecture, is64BitProcess);
+        if (isMacOs)
+            return baseFlags | 0x100000; // O_DIRECTORY
+
+        var armFlags = architecture is Architecture.Arm or Architecture.Arm64 or Architecture.Ppc64le;
+        var oDirectory = armFlags ? 0x4000 : 0x10000;
+        const int oPath = 0x200000;
+        return baseFlags | oDirectory | (useOPath ? oPath : 0);
+    }
+
+    internal static bool AreBoundFdPathsMatching(string? parentFdTarget, string? fileFdTarget, string leaf)
+    {
+        if (string.IsNullOrEmpty(parentFdTarget) || string.IsNullOrEmpty(fileFdTarget) || string.IsNullOrEmpty(leaf))
+            return false;
+        if (leaf.IndexOfAny(['/', '\\', '\0']) >= 0 || leaf is "." or "..")
+            return false;
+        if (!parentFdTarget.StartsWith('/') || !fileFdTarget.StartsWith('/'))
+            return false;
+        if (parentFdTarget.EndsWith(" (deleted)", StringComparison.Ordinal) ||
+            fileFdTarget.EndsWith(" (deleted)", StringComparison.Ordinal))
+            return false;
+
+        var normalizedParent = parentFdTarget.Length > 1
+            ? parentFdTarget.TrimEnd('/')
+            : parentFdTarget;
+        if (normalizedParent.Length == 0)
+            normalizedParent = "/";
+
+        var expected = normalizedParent == "/"
+            ? "/" + leaf
+            : normalizedParent + "/" + leaf;
+        return string.Equals(fileFdTarget, expected, StringComparison.Ordinal);
+    }
+
+    internal static List<THandle> OpenUnixDirectoryChain<THandle>(
+        string fullPath,
+        bool isAndroid,
+        Func<THandle?, string, bool, (THandle? Handle, int Error)> openDirectory,
+        Action<THandle> disposeHandle)
+        where THandle : class
+    {
+        const int eperm = 1;
+        const int eacces = 13;
+
+        var normalized = fullPath.Replace('\\', '/');
+        if (!normalized.StartsWith('/'))
+            throw new IOException("Expected an absolute Unix download directory path.");
+
+        var parts = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var anchorCount = 0;
+
+        while (true)
+        {
+            var handles = new List<THandle>(parts.Length - anchorCount + 1);
+            try
+            {
+                var anchorPath = anchorCount == 0
+                    ? "/"
+                    : "/" + string.Join('/', parts, 0, anchorCount);
+                var anchorIsIntermediate = anchorCount < parts.Length;
+                var (anchorHandle, anchorError) = openDirectory(null, anchorPath, anchorIsIntermediate);
+                if (anchorHandle == null)
+                {
+                    if (isAndroid && anchorCount < parts.Length && anchorError is eacces or eperm)
+                    {
+                        anchorCount++;
+                        continue;
+                    }
+                    throw new IOException($"Legacy download file operation failed (OS error {anchorError}).");
+                }
+
+                handles.Add(anchorHandle);
+                var blockedAt = -1;
+                for (var i = anchorCount; i < parts.Length; i++)
+                {
+                    var isIntermediate = i < parts.Length - 1;
+                    var (childHandle, childError) = openDirectory(handles[^1], parts[i], isIntermediate);
+                    if (childHandle == null)
+                    {
+                        if (isAndroid && isIntermediate && childError is eacces or eperm)
+                        {
+                            blockedAt = i;
+                            break;
+                        }
+                        throw new IOException($"Legacy download file operation failed (OS error {childError}).");
+                    }
+                    handles.Add(childHandle);
+                }
+
+                if (blockedAt >= 0)
+                {
+                    for (var j = handles.Count - 1; j >= 0; j--) disposeHandle(handles[j]);
+                    anchorCount = blockedAt + 1;
+                    continue;
+                }
+
+                return handles;
+            }
+            catch
+            {
+                for (var j = handles.Count - 1; j >= 0; j--) disposeHandle(handles[j]);
+                throw;
+            }
+        }
+    }
+
     // Keep the directory and staging file open for the entire attempt. On Windows pin
     // each ancestor against rename. On Unix resolve one component at a time with openat.
     private sealed class DownloadDirectory(string path) : IDisposable
@@ -498,37 +653,34 @@ public static class LegacyDownloader
         public static DownloadDirectory Open(string destination)
         {
             if (string.IsNullOrWhiteSpace(destination)) throw new IOException("Missing download directory.");
-            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
-            if (OperatingSystem.IsMacOS())
-            {
-                foreach (var alias in new[] { "/var", "/tmp", "/etc" })
-                {
-                    if ((full == alias || full.StartsWith(alias + "/", StringComparison.Ordinal)) &&
-                        new DirectoryInfo(alias).LinkTarget is { } target && (target == "private" + alias || target == "/private" + alias))
-                        full = "/private" + full;
-                }
-            }
+            var full = CanonicalizePlatformPath(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination)),
+                OperatingSystem.IsMacOS(),
+                OperatingSystem.IsAndroid());
             var dir = new DownloadDirectory(full);
             try
             {
-                var root = Path.GetPathRoot(full)!;
-                var current = root;
-                dir._parents.Add(OperatingSystem.IsWindows()
-                    ? Windows.OpenDirectory(root)
-                    : Unix.OpenDirectory(null, root));
-
-                foreach (var part in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+                if (OperatingSystem.IsWindows())
                 {
-                    current = Path.Combine(current, part);
-                    if (OperatingSystem.IsWindows())
+                    var root = Path.GetPathRoot(full)!;
+                    var current = root;
+                    dir._parents.Add(Windows.OpenDirectory(root));
+
+                    foreach (var part in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
                     {
+                        current = Path.Combine(current, part);
                         if (!Directory.Exists(current)) Directory.CreateDirectory(current);
                         dir._parents.Add(Windows.OpenDirectory(current));
                     }
-                    else
-                    {
-                        dir._parents.Add(Unix.OpenDirectory(dir.Parent, part));
-                    }
+                }
+                else
+                {
+                    var handles = OpenUnixDirectoryChain<SafeFileHandle>(
+                        full,
+                        OperatingSystem.IsAndroid(),
+                        static (parent, name, useOPath) => Unix.TryOpenDirectory(parent, name, useOPath),
+                        static handle => handle.Dispose());
+                    dir._parents.AddRange(handles);
                 }
                 return dir;
             }
@@ -604,7 +756,7 @@ public static class LegacyDownloader
                 // An exclusive flock also catches cooperating readers on filesystems
                 // where an open descriptor alone would not prevent unlink.
                 using var held = OpenFile(leaf, FileMode.Open);
-                Unix.VerifyBinding(held.SafeFileHandle, Full(leaf));
+                Unix.VerifyBinding(Parent, held.SafeFileHandle, Full(leaf), leaf);
                 if (Unix.UnlinkAt(Parent, leaf, 0) != 0) throw NativeError();
             }
             if (CheckFile(leaf)) throw new IOException("Legacy download file could not be removed.");
@@ -634,7 +786,7 @@ public static class LegacyDownloader
             if (!OperatingSystem.IsWindows())
             {
                 if (!CheckFile(stage)) throw new IOException("Missing legacy staging file.");
-                Unix.VerifyBinding(stream.SafeFileHandle, Full(stage));
+                Unix.VerifyBinding(Parent, stream.SafeFileHandle, Full(stage), stage);
             }
             if (stream.Length != expectedLength) throw new IOException("Legacy file length changed before publication.");
             if (lastWriteTimeUtc is { } ts && ts > DateTimeOffset.UnixEpoch)
@@ -712,22 +864,33 @@ public static class LegacyDownloader
     private static class Unix
     {
         private static bool Mac => OperatingSystem.IsMacOS();
-        private static bool ArmFlags => RuntimeInformation.ProcessArchitecture is Architecture.Arm or Architecture.Arm64 or Architecture.Ppc64le;
-        // O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW, plus O_LARGEFILE for 32-bit ARM.
-        private static int Flags => Mac ? 0x1000000 | 4 | 0x100 :
-            0x80000 | 0x800 | (ArmFlags ? 0x8000 : 0x20000) | (Environment.Is64BitProcess ? 0 : 0x20000);
+        private static int Flags => GetUnixBaseOpenFlags(Mac, RuntimeInformation.ProcessArchitecture, Environment.Is64BitProcess);
 
-        public static SafeFileHandle OpenDirectory(SafeFileHandle? parent, string part)
+        public static (SafeFileHandle? Handle, int Error) TryOpenDirectory(SafeFileHandle? parent, string part, bool useOPath)
         {
-            var flags = Flags | (Mac ? 0x100000 : ArmFlags ? 0x4000 : 0x10000); // O_DIRECTORY
+            var flags = GetUnixDirectoryOpenFlags(Mac, RuntimeInformation.ProcessArchitecture, Environment.Is64BitProcess, useOPath);
             var fd = OpenAt(parent, part, flags, 0);
-            if (fd < 0 && Marshal.GetLastPInvokeError() == 2 && parent != null)
+            if (fd < 0)
             {
-                if (MkdirAt(parent, part, 0x1ff) != 0 && Marshal.GetLastPInvokeError() != 17) throw NativeError();
-                fd = OpenAt(parent, part, flags, 0);
+                var error = Marshal.GetLastPInvokeError();
+                if (error == 2 && parent != null) // ENOENT
+                {
+                    if (MkdirAt(parent, part, 0x1ff) != 0)
+                    {
+                        var mkdirError = Marshal.GetLastPInvokeError();
+                        if (mkdirError != 17) // EEXIST
+                            return (null, mkdirError);
+                    }
+                    fd = OpenAt(parent, part, flags, 0);
+                    if (fd < 0)
+                        return (null, Marshal.GetLastPInvokeError());
+                }
+                else
+                {
+                    return (null, error);
+                }
             }
-            if (fd < 0) throw NativeError();
-            return new SafeFileHandle(fd, ownsHandle: true);
+            return (new SafeFileHandle(fd, ownsHandle: true), 0);
         }
 
         public static SafeFileHandle OpenFile(SafeFileHandle parent, string leaf, FileMode mode)
@@ -747,25 +910,31 @@ public static class LegacyDownloader
 
         // A descriptor-relative rename still names its source. Detect a moved/replaced
         // stage before renameat. The final check and rename are not a single Unix syscall.
-        public static void VerifyBinding(SafeFileHandle handle, string expected)
+        public static void VerifyBinding(SafeFileHandle parent, SafeFileHandle handle, string expected, string leaf)
         {
             var fd = handle.DangerousGetHandle();
-            string? actual;
             if (Mac)
             {
                 var path = new byte[1024];
                 const int GetPath = 50; // F_GETPATH
                 var rc = RuntimeInformation.ProcessArchitecture == Architecture.Arm64
                     ? FcntlArm64(fd, GetPath, 0, 0, 0, 0, 0, 0, path) : Fcntl(fd, GetPath, path);
+                GC.KeepAlive(handle);
                 if (rc != 0) throw NativeError();
                 var length = Array.IndexOf(path, (byte)0);
                 if (length < 1) throw new IOException("Could not resolve the legacy download handle.");
-                actual = Encoding.UTF8.GetString(path, 0, length).Normalize();
-                expected = expected.Normalize();
+                var actual = Encoding.UTF8.GetString(path, 0, length).Normalize();
+                if (!string.Equals(expected.Normalize(), actual, StringComparison.Ordinal))
+                    throw new IOException("Legacy download file was moved or replaced.");
+                return;
             }
-            else actual = new FileInfo($"/proc/self/fd/{fd}").LinkTarget;
+
+            var parentFd = parent.DangerousGetHandle();
+            var parentActual = new DirectoryInfo($"/proc/self/fd/{parentFd}").LinkTarget;
+            var fileActual = new FileInfo($"/proc/self/fd/{fd}").LinkTarget;
+            GC.KeepAlive(parent);
             GC.KeepAlive(handle);
-            if (!string.Equals(expected, actual, StringComparison.Ordinal))
+            if (!AreBoundFdPathsMatching(parentActual, fileActual, leaf))
                 throw new IOException("Legacy download file was moved or replaced.");
         }
 

@@ -1,0 +1,390 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:WorkshopVault.Mobile.Core.ViewModels;assembly=WorkshopVault.Mobile.Core"
+             xmlns:conv="clr-namespace:WorkshopVault.Mobile.Converters"
+             x:Class="WorkshopVault.Mobile.Pages.SettingsPage"
+             x:DataType="vm:MobileSettingsViewModel"
+             Title="设置与关于">
+
+    <Grid RowDefinitions="Auto,*,Auto" Padding="16,12,16,12" RowSpacing="12">
+
+        <!-- M3 Segmented Section Bar -->
+        <ScrollView Grid.Row="0" Orientation="Horizontal" HorizontalScrollBarVisibility="Never">
+            <HorizontalStackLayout Spacing="8">
+                <Button Text="通用设置" Style="{StaticResource M3ChipButton}" Clicked="OnSelectGeneralClicked">
+                    <Button.Triggers>
+                        <DataTrigger TargetType="Button" Binding="{Binding SelectedSectionIndex}" Value="0">
+                            <Setter Property="Style" Value="{StaticResource M3SelectedChipButton}" />
+                        </DataTrigger>
+                    </Button.Triggers>
+                </Button>
+                <Button Text="下载与网络" Style="{StaticResource M3ChipButton}" Clicked="OnSelectNetworkClicked">
+                    <Button.Triggers>
+                        <DataTrigger TargetType="Button" Binding="{Binding SelectedSectionIndex}" Value="1">
+                            <Setter Property="Style" Value="{StaticResource M3SelectedChipButton}" />
+                        </DataTrigger>
+                    </Button.Triggers>
+                </Button>
+                <Button Text="存储说明" Style="{StaticResource M3ChipButton}" Clicked="OnSelectStorageClicked">
+                    <Button.Triggers>
+                        <DataTrigger TargetType="Button" Binding="{Binding SelectedSectionIndex}" Value="2">
+                            <Setter Property="Style" Value="{StaticResource M3SelectedChipButton}" />
+                        </DataTrigger>
+                    </Button.Triggers>
+                </Button>
+                <Button Text="许可证" Style="{StaticResource M3ChipButton}" Clicked="OnSelectLicensesClicked">
+                    <Button.Triggers>
+                        <DataTrigger TargetType="Button" Binding="{Binding SelectedSectionIndex}" Value="3">
+                            <Setter Property="Style" Value="{StaticResource M3SelectedChipButton}" />
+                        </DataTrigger>
+                    </Button.Triggers>
+                </Button>
+                <Button Text="关于" Style="{StaticResource M3ChipButton}" Clicked="OnSelectAboutClicked">
+                    <Button.Triggers>
+                        <DataTrigger TargetType="Button" Binding="{Binding SelectedSectionIndex}" Value="4">
+                            <Setter Property="Style" Value="{StaticResource M3SelectedChipButton}" />
+                        </DataTrigger>
+                    </Button.Triggers>
+                </Button>
+            </HorizontalStackLayout>
+        </ScrollView>
+
+        <!-- Section Content -->
+        <ScrollView Grid.Row="1">
+            <VerticalStackLayout Spacing="12">
+
+                <!-- Section 0: 通用设置 -->
+                <VerticalStackLayout Spacing="12"
+                                     IsVisible="{Binding SelectedSectionIndex, Converter={StaticResource IntEqualsConverter}, ConverterParameter=0}">
+
+                    <Border Style="{StaticResource M3Card}">
+                        <VerticalStackLayout Spacing="10">
+                            <Label Text="输出路径与目录命名" Style="{StaticResource M3TitleLabel}" />
+
+                            <Label Text="应用私有下载目录" Style="{StaticResource M3CaptionLabel}" />
+                            <Border Style="{StaticResource M3InputContainer}">
+                                <Entry Style="{StaticResource M3MonoEntry}"
+                                       Text="{Binding OutputDirectory, Mode=TwoWay}" />
+                            </Border>
+                            <Button Style="{StaticResource M3OutlinedButton}"
+                                    Text="恢复默认应用私有下载目录"
+                                    HorizontalOptions="Start"
+                                    Command="{Binding ResetOutputDirectoryCommand}" />
+
+                            <Label Text="目录命名模板（{id} {manifest} {date} {appid} {title}）" Style="{StaticResource M3CaptionLabel}" />
+                            <Border Style="{StaticResource M3InputContainer}">
+                                <Entry Style="{StaticResource M3MonoEntry}"
+                                       Text="{Binding FolderTemplate, Mode=TwoWay}" />
+                            </Border>
+
+                            <FlexLayout BindableLayout.ItemsSource="{Binding TemplatePresets}"
+                                        Wrap="Wrap"
+                                        JustifyContent="Start"
+                                        AlignItems="Center">
+                                <BindableLayout.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
+                                        <Button Style="{StaticResource M3ChipButton}"
+                                                Text="{Binding .}"
+                                                FontFamily="monospace"
+                                                Margin="0,0,6,6"
+                                                CommandParameter="{Binding .}"
+                                                Clicked="OnSelectTemplatePresetClicked" />
+                                    </DataTemplate>
+                                </BindableLayout.ItemTemplate>
+                            </FlexLayout>
+
+                            <Border Style="{StaticResource M3CardInset}">
+                                <Label Style="{StaticResource M3MonoAccentLabel}"
+                                       Text="{Binding TemplatePreview, StringFormat='命名预览: {0}'}" />
+                            </Border>
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <Border Style="{StaticResource M3Card}">
+                        <VerticalStackLayout Spacing="12">
+                            <Label Text="行为选项" Style="{StaticResource M3TitleLabel}" />
+
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <Label Grid.Column="0"
+                                       Text="下载后写入 .workshopvault-meta.json 侧车文件"
+                                       VerticalOptions="Center" />
+                                <Switch Grid.Column="1"
+                                        IsToggled="{Binding WriteMetadataSidecar, Mode=TwoWay}"
+                                        VerticalOptions="Center" />
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <VerticalStackLayout Grid.Column="0" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="下载后保留创意工坊历史版本的原始修改时间" />
+                                    <Label Text="应用私有目录保留原始修改时间；SAF 共享目录导出受 Android 只读限制将使用导出时间。"
+                                           Style="{StaticResource M3CaptionLabel}" />
+                                </VerticalStackLayout>
+                                <Switch Grid.Column="1"
+                                        IsToggled="{Binding PreserveTimestamps, Mode=TwoWay}"
+                                        VerticalOptions="Center" />
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <Label Grid.Column="0"
+                                       Text="查询时自动使用 Android Keystore 已保存的 Steam 凭据"
+                                       VerticalOptions="Center" />
+                                <Switch Grid.Column="1"
+                                        IsToggled="{Binding AutoLoginWithSavedAccount, Mode=TwoWay}"
+                                        VerticalOptions="Center" />
+                            </Grid>
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <Border Style="{StaticResource M3Card}">
+                        <VerticalStackLayout Spacing="10">
+                            <Label Text="缓存与配置" Style="{StaticResource M3TitleLabel}" />
+                            <HorizontalStackLayout Spacing="10">
+                                <Button Style="{StaticResource M3TonalButton}"
+                                        Text="清理历史缓存"
+                                        Command="{Binding ClearHistoryCacheCommand}" />
+                                <Label Text="{Binding CacheStatusText}"
+                                       Style="{StaticResource M3SubtitleLabel}"
+                                       VerticalOptions="Center" />
+                            </HorizontalStackLayout>
+                            <Border Style="{StaticResource M3CardInset}">
+                                <Label Style="{StaticResource M3MonoLabel}"
+                                       Text="{Binding SettingsFilePath, StringFormat='配置文件: {0}'}" />
+                            </Border>
+                        </VerticalStackLayout>
+                    </Border>
+                </VerticalStackLayout>
+
+                <!-- Section 1: 下载与网络 -->
+                <VerticalStackLayout Spacing="12"
+                                     IsVisible="{Binding SelectedSectionIndex, Converter={StaticResource IntEqualsConverter}, ConverterParameter=1}">
+
+                    <Border Style="{StaticResource M3Card}">
+                        <VerticalStackLayout Spacing="10">
+                            <Label Text="并发与安全上限" Style="{StaticResource M3TitleLabel}" />
+
+                            <Label Text="并发下载数 (1–8)" Style="{StaticResource M3CaptionLabel}" />
+                            <Border Style="{StaticResource M3InputContainer}">
+                                <Entry Style="{StaticResource M3MonoEntry}"
+                                       Keyboard="Numeric"
+                                       Text="{Binding ConcurrentDownloads, Mode=TwoWay}" />
+                            </Border>
+
+                            <Label Text="单次下载大小上限 (GB)" Style="{StaticResource M3CaptionLabel}" />
+                            <Border Style="{StaticResource M3InputContainer}">
+                                <Entry Style="{StaticResource M3MonoEntry}"
+                                       Keyboard="Numeric"
+                                       Text="{Binding MaxDownloadGb, Mode=TwoWay}" />
+                            </Border>
+
+                            <Label Text="单次下载文件数上限" Style="{StaticResource M3CaptionLabel}" />
+                            <Border Style="{StaticResource M3InputContainer}">
+                                <Entry Style="{StaticResource M3MonoEntry}"
+                                       Keyboard="Numeric"
+                                       Text="{Binding MaxFileCount, Mode=TwoWay}" />
+                            </Border>
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <Border Style="{StaticResource M3Card}">
+                        <VerticalStackLayout Spacing="10">
+                            <Label Text="增量 Chunk 复用基准目录（可选）" Style="{StaticResource M3TitleLabel}" />
+                            <Label Text="从已有目录复用相同 Chunk，减少重复下载流量；留空则仅复用同目录兄弟版本。"
+                                   Style="{StaticResource M3SubtitleLabel}" />
+                            <Border Style="{StaticResource M3InputContainer}">
+                                <Entry Style="{StaticResource M3MonoEntry}"
+                                       Text="{Binding BasisDirectory, Mode=TwoWay}"
+                                       Placeholder="留空表示不额外指定基准目录" />
+                            </Border>
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <Border Style="{StaticResource M3Card}">
+                        <VerticalStackLayout Spacing="10">
+                            <Label Text="网络代理" Style="{StaticResource M3TitleLabel}" />
+                            <Label Text="支持 HTTP / HTTPS / SOCKS 代理，留空则跟随系统代理。"
+                                   Style="{StaticResource M3SubtitleLabel}" />
+                            <Border Style="{StaticResource M3InputContainer}">
+                                <Entry Style="{StaticResource M3MonoEntry}"
+                                       Text="{Binding ProxyUrl, Mode=TwoWay}"
+                                       Placeholder="例如：http://127.0.0.1:7890" />
+                            </Border>
+                        </VerticalStackLayout>
+                    </Border>
+                </VerticalStackLayout>
+
+                <!-- Section 2: Android 存储说明与凭据安全 -->
+                <VerticalStackLayout Spacing="12"
+                                     IsVisible="{Binding SelectedSectionIndex, Converter={StaticResource IntEqualsConverter}, ConverterParameter=2}">
+
+                    <Border Style="{StaticResource M3CardHero}">
+                        <VerticalStackLayout Spacing="10">
+                            <Label Text="Android 11+ 分区存储与 SAF 导出" Style="{StaticResource M3TitleLabel}" />
+                            <Label Text="{Binding PlatformStorageNote}" Style="{StaticResource M3SubtitleLabel}" />
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <Border Style="{StaticResource M3Card}">
+                        <VerticalStackLayout Spacing="10">
+                            <Label Text="应用私有路径" Style="{StaticResource M3TitleLabel}" />
+                            <Label Text="默认私有下载目录" Style="{StaticResource M3CaptionLabel}" />
+                            <Border Style="{StaticResource M3CardInset}">
+                                <Label Style="{StaticResource M3MonoLabel}" Text="{Binding DefaultPrivateDownloadDirectory}" />
+                            </Border>
+                            <Label Text="应用数据与缓存目录" Style="{StaticResource M3CaptionLabel}" />
+                            <Border Style="{StaticResource M3CardInset}">
+                                <Label Style="{StaticResource M3MonoLabel}" Text="{Binding AppDataDirectory}" />
+                            </Border>
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <Border Style="{StaticResource M3Card}">
+                        <VerticalStackLayout Spacing="10">
+                            <Label Text="系统凭据保护后端" Style="{StaticResource M3TitleLabel}" />
+                            <Border Style="{StaticResource M3TonalBadge}" HorizontalOptions="Start">
+                                <Label Text="{Binding CredentialBackendName}"
+                                       FontSize="12.5"
+                                       FontAttributes="Bold"
+                                       TextColor="{AppThemeBinding Light={StaticResource M3OnPrimaryContainerLight}, Dark={StaticResource M3OnPrimaryContainerDark}}" />
+                            </Border>
+                            <Label Text="已关闭 android:allowBackup 与云备份提取，凭据文件不跨设备同步。"
+                                   Style="{StaticResource M3SubtitleLabel}" />
+                            <Button Style="{StaticResource M3TonalButton}"
+                                    Text="管理 Steam 登录账号"
+                                    HorizontalOptions="Start"
+                                    Clicked="OnOpenLoginClicked" />
+                        </VerticalStackLayout>
+                    </Border>
+                </VerticalStackLayout>
+
+                <!-- Section 3: 许可证 -->
+                <VerticalStackLayout Spacing="12"
+                                     IsVisible="{Binding SelectedSectionIndex, Converter={StaticResource IntEqualsConverter}, ConverterParameter=3}">
+                    <Border Style="{StaticResource M3Card}">
+                        <VerticalStackLayout Spacing="10">
+                            <Label Text="开源许可与上游声明" Style="{StaticResource M3TitleLabel}" />
+                            <Border Style="{StaticResource M3CardHigh}" Padding="12,8">
+                                <Label Text="{Binding LicensesSummary}" Style="{StaticResource M3SubtitleLabel}" />
+                            </Border>
+                            <Border Style="{StaticResource M3CardInset}">
+                                <Label Text="{Binding FullLicensesText}"
+                                       Style="{StaticResource M3MonoLabel}"
+                                       FontSize="11.5"
+                                       LineBreakMode="WordWrap" />
+                            </Border>
+                        </VerticalStackLayout>
+                    </Border>
+                </VerticalStackLayout>
+
+                <!-- Section 4: 关于 -->
+                <VerticalStackLayout Spacing="12"
+                                     IsVisible="{Binding SelectedSectionIndex, Converter={StaticResource IntEqualsConverter}, ConverterParameter=4}">
+                    <Border Style="{StaticResource M3CardHero}">
+                        <VerticalStackLayout Spacing="12">
+                            <HorizontalStackLayout Spacing="12">
+                                <Border BackgroundColor="{AppThemeBinding Light={StaticResource M3PrimaryContainerLight}, Dark={StaticResource M3PrimaryContainerDark}}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Stroke="Transparent"
+                                        WidthRequest="48"
+                                        HeightRequest="48"
+                                        Padding="10">
+                                    <Path Data="{conv:IconGeometry IconVaultLogo}"
+                                          Fill="{AppThemeBinding Light={StaticResource M3OnPrimaryContainerBrushLight}, Dark={StaticResource M3OnPrimaryContainerBrushDark}}"
+                                          Aspect="Uniform" />
+                                </Border>
+                                <VerticalStackLayout VerticalOptions="Center" Spacing="4">
+                                    <HorizontalStackLayout Spacing="8">
+                                        <Label Text="WorkshopVault" Style="{StaticResource M3HeadlineLabel}" VerticalOptions="Center" />
+                                        <Border Style="{StaticResource M3TonalBadge}" VerticalOptions="Center">
+                                            <Label Text="{Binding AppVersion, StringFormat='v{0}'}"
+                                                   Style="{StaticResource M3MonoLabel}"
+                                                   FontAttributes="Bold"
+                                                   TextColor="{AppThemeBinding Light={StaticResource M3OnPrimaryContainerLight}, Dark={StaticResource M3OnPrimaryContainerDark}}" />
+                                        </Border>
+                                    </HorizontalStackLayout>
+                                    <Label Text="Android Material Design 3 (.NET 10 MAUI)" Style="{StaticResource M3CaptionLabel}" />
+                                </VerticalStackLayout>
+                            </HorizontalStackLayout>
+
+                            <Label Text="{Binding Description}" Style="{StaticResource M3SubtitleLabel}" />
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <Border Style="{StaticResource M3Card}">
+                        <VerticalStackLayout Spacing="10">
+                            <Label Text="GitHub 仓库" Style="{StaticResource M3TitleLabel}" />
+                            <Border Style="{StaticResource M3CardInset}">
+                                <VerticalStackLayout Spacing="2">
+                                    <Label Text="{Binding RepositoryLabel}" FontSize="14" FontAttributes="Bold" />
+                                    <Label Text="{Binding RepositoryLink}"
+                                           Style="{StaticResource M3MonoLabel}"
+                                           TextColor="{AppThemeBinding Light={StaticResource M3OutlineLight}, Dark={StaticResource M3OutlineDark}}" />
+                                </VerticalStackLayout>
+                            </Border>
+                            <HorizontalStackLayout Spacing="10">
+                                <Button Style="{StaticResource M3FilledButton}"
+                                        Text="打开 GitHub"
+                                        Command="{Binding OpenRepositoryUrlCommand}" />
+                                <Button Style="{StaticResource M3OutlinedButton}"
+                                        Text="复制链接"
+                                        Command="{Binding CopyRepositoryUrlCommand}" />
+                            </HorizontalStackLayout>
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <Border Style="{StaticResource M3Card}">
+                        <VerticalStackLayout Spacing="10">
+                            <Label Text="技术栈与许可" Style="{StaticResource M3TitleLabel}" />
+                            <FlexLayout Wrap="Wrap" JustifyContent="Start" AlignItems="Center">
+                                <Border Style="{StaticResource M3AssistChip}" Margin="0,0,6,6">
+                                    <Label Style="{StaticResource M3MonoLabel}" Text=".NET 10 MAUI" />
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Margin="0,0,6,6">
+                                    <Label FontSize="12" Text="Material Design 3" />
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Margin="0,0,6,6">
+                                    <Label Style="{StaticResource M3MonoLabel}" Text="SteamKit2 3.5.0" />
+                                </Border>
+                                <Border Style="{StaticResource M3TonalBadge}" Margin="0,0,6,6">
+                                    <Label Style="{StaticResource M3MonoLabel}"
+                                           TextColor="{AppThemeBinding Light={StaticResource M3OnPrimaryContainerLight}, Dark={StaticResource M3OnPrimaryContainerDark}}"
+                                           Text="MITNC-1.1" />
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Margin="0,0,6,6">
+                                    <Label Style="{StaticResource M3MonoLabel}" Text="LGPL 2.1" />
+                                </Border>
+                            </FlexLayout>
+                            <Button Style="{StaticResource M3TextButton}"
+                                    Text="查看完整许可证 →"
+                                    HorizontalOptions="Start"
+                                    Clicked="OnSelectLicensesClicked" />
+                        </VerticalStackLayout>
+                    </Border>
+                </VerticalStackLayout>
+
+            </VerticalStackLayout>
+        </ScrollView>
+
+        <!-- Bottom Feedback & Save Bar -->
+        <VerticalStackLayout Grid.Row="2" Spacing="8">
+            <Border Style="{StaticResource M3ErrorBanner}" IsVisible="{Binding HasValidationError}">
+                <Label Text="{Binding ValidationError}"
+                       TextColor="{AppThemeBinding Light={StaticResource M3OnErrorContainerLight}, Dark={StaticResource M3OnErrorContainerDark}}"
+                       FontSize="13" />
+            </Border>
+
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                <Label Grid.Column="0"
+                       Text="{Binding StatusMessage}"
+                       Style="{StaticResource M3SubtitleLabel}"
+                       VerticalOptions="Center" />
+                <Button Grid.Column="1"
+                        Style="{StaticResource M3FilledButton}"
+                        Text="保存设置"
+                        Command="{Binding SaveCommand}" />
+            </Grid>
+        </VerticalStackLayout>
+
+    </Grid>
+
+</ContentPage>

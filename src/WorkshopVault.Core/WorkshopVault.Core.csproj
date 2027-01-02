@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="WorkshopVault.Tests" />
+    <InternalsVisibleTo Include="WorkshopVault.Mobile.Core" />
+    <InternalsVisibleTo Include="WorkshopVault.Mobile.Tests" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="SteamKit2" Version="3.5.0" />

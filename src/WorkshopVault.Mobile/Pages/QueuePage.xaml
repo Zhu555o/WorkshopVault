@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:WorkshopVault.Mobile.Core.ViewModels;assembly=WorkshopVault.Mobile.Core"
+             xmlns:conv="clr-namespace:WorkshopVault.Mobile.Converters"
+             x:Class="WorkshopVault.Mobile.Pages.QueuePage"
+             x:DataType="vm:MobileMainViewModel"
+             Title="下载队列">
+
+    <Grid RowDefinitions="Auto,*" Padding="16,12,16,0" RowSpacing="12">
+
+        <!-- Queue Summary Header -->
+        <Border Grid.Row="0" Style="{StaticResource M3Card}">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                <VerticalStackLayout Grid.Column="0" Spacing="6" VerticalOptions="Center">
+                    <Label Text="下载任务队列" Style="{StaticResource M3TitleLabel}" />
+                    <FlexLayout Wrap="Wrap" JustifyContent="Start" AlignItems="Center">
+                        <Border Style="{StaticResource M3AssistChip}" Margin="0,0,6,4">
+                            <Label Text="{Binding ActiveDownloadText}" FontSize="12" />
+                        </Border>
+                        <Border Style="{StaticResource M3TonalBadge}" Margin="0,0,6,4"
+                                IsVisible="{Binding DownloadQueueCount, Converter={StaticResource PositiveIntConverter}}">
+                            <Label Text="{Binding DownloadQueueCount, StringFormat='共 {0} 项任务'}"
+                                   FontSize="12"
+                                   FontAttributes="Bold"
+                                   TextColor="{AppThemeBinding Light={StaticResource M3OnPrimaryContainerLight}, Dark={StaticResource M3OnPrimaryContainerDark}}" />
+                        </Border>
+                    </FlexLayout>
+                </VerticalStackLayout>
+
+                <Button Grid.Column="1"
+                        Style="{StaticResource M3OutlinedButton}"
+                        Text="清理已完成"
+                        VerticalOptions="Center"
+                        Command="{Binding ClearCompletedDownloadsCommand}" />
+            </Grid>
+        </Border>
+
+        <!-- Download Cards List -->
+        <CollectionView Grid.Row="1"
+                        ItemsSource="{Binding DownloadQueue}"
+                        SelectionMode="None">
+
+            <CollectionView.EmptyView>
+                <Border Style="{StaticResource M3CardLow}" VerticalOptions="Start" Margin="0,8">
+                    <VerticalStackLayout Spacing="10" HorizontalOptions="Center" Padding="8">
+                        <Border BackgroundColor="{AppThemeBinding Light={StaticResource M3SurfaceContainerHighLight}, Dark={StaticResource M3SurfaceContainerHighDark}}"
+                                StrokeShape="RoundRectangle 18"
+                                Stroke="Transparent"
+                                WidthRequest="56"
+                                HeightRequest="56"
+                                Padding="14"
+                                HorizontalOptions="Center">
+                            <Path Data="{conv:IconGeometry IconDownload}"
+                                  Fill="{AppThemeBinding Light={StaticResource M3OnSurfaceVariantBrushLight}, Dark={StaticResource M3OnSurfaceVariantBrushDark}}"
+                                  Aspect="Uniform" />
+                        </Border>
+                        <Label Text="下载队列为空" Style="{StaticResource M3TitleLabel}" HorizontalTextAlignment="Center" />
+                        <Label Text="在「历史」或「合集」页选择工坊物品即可加入下载队列；完成后可通过 SAF 导出至共享目录。"
+                               Style="{StaticResource M3SubtitleLabel}"
+                               HorizontalTextAlignment="Center" />
+                    </VerticalStackLayout>
+                </Border>
+            </CollectionView.EmptyView>
+
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="vm:MobileDownloadTaskRow">
+                    <Border Style="{StaticResource M3CardHigh}" Margin="0,0,0,12">
+                        <VerticalStackLayout Spacing="10">
+
+                            <!-- Title & State Badge -->
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <Label Grid.Column="0"
+                                       Text="{Binding Title}"
+                                       Style="{StaticResource M3TitleLabel}"
+                                       LineBreakMode="TailTruncation"
+                                       VerticalOptions="Center" />
+                                <Border Grid.Column="1" Style="{StaticResource M3TonalBadge}" VerticalOptions="Center">
+                                    <Label Text="{Binding StatusText}"
+                                           FontSize="12"
+                                           FontAttributes="Bold"
+                                           TextColor="{AppThemeBinding Light={StaticResource M3OnPrimaryContainerLight}, Dark={StaticResource M3OnPrimaryContainerDark}}" />
+                                </Border>
+                            </Grid>
+
+                            <!-- Manifest & Private Output Path -->
+                            <Border Style="{StaticResource M3CardInset}" Padding="10,6">
+                                <VerticalStackLayout Spacing="2">
+                                    <Label Text="{Binding ManifestText, StringFormat='Manifest: {0}'}"
+                                           Style="{StaticResource M3MonoAccentLabel}" />
+                                    <Label Text="{Binding OutputDirectory}"
+                                           Style="{StaticResource M3MonoLabel}"
+                                           FontSize="11"
+                                           TextColor="{AppThemeBinding Light={StaticResource M3OutlineLight}, Dark={StaticResource M3OutlineDark}}"
+                                           LineBreakMode="MiddleTruncation" />
+                                </VerticalStackLayout>
+                            </Border>
+
+                            <!-- M3 Linear Progress Bar -->
+                            <ProgressBar Progress="{Binding ProgressFraction}" />
+
+                            <!-- Speed / Size / Reuse Telemetry -->
+                            <FlexLayout Wrap="Wrap" JustifyContent="Start" AlignItems="Center">
+                                <Label Text="{Binding ProgressPercent, StringFormat='{}{0:0.#}%'}"
+                                       FontSize="13"
+                                       FontAttributes="Bold"
+                                       Margin="0,0,10,4" />
+                                <Label Text="{Binding SizeText}"
+                                       Style="{StaticResource M3SubtitleLabel}"
+                                       Margin="0,0,10,4" />
+                                <Border Style="{StaticResource M3AssistChip}" Margin="0,0,6,4">
+                                    <Label FontSize="11.5" Text="{Binding SpeedText, StringFormat='速度 {0}'}" />
+                                </Border>
+                                <Border Style="{StaticResource M3SuccessBadge}" Margin="0,0,6,4">
+                                    <Label FontSize="11.5"
+                                           TextColor="{AppThemeBinding Light={StaticResource M3OnSuccessContainerLight}, Dark={StaticResource M3OnSuccessContainerDark}}"
+                                           Text="{Binding ReusedText, StringFormat='复用 {0}'}" />
+                                </Border>
+                            </FlexLayout>
+
+                            <!-- Export Status -->
+                            <HorizontalStackLayout Spacing="8"
+                                                   IsVisible="{Binding HasExportStatus}">
+                                <ActivityIndicator IsRunning="{Binding IsExporting}"
+                                                   IsVisible="{Binding IsExporting}"
+                                                   WidthRequest="16"
+                                                   HeightRequest="16" />
+                                <Label Text="{Binding ExportStatusText}"
+                                       Style="{StaticResource M3SubtitleLabel}"
+                                       VerticalOptions="Center" />
+                            </HorizontalStackLayout>
+
+                            <!-- Error Banner -->
+                            <Border Style="{StaticResource M3ErrorBanner}"
+                                    IsVisible="{Binding HasError}">
+                                <Label Text="{Binding ErrorText}"
+                                       TextColor="{AppThemeBinding Light={StaticResource M3OnErrorContainerLight}, Dark={StaticResource M3OnErrorContainerDark}}"
+                                       FontSize="12.5" />
+                            </Border>
+
+                            <!-- Task Action Buttons -->
+                            <FlexLayout Wrap="Wrap" JustifyContent="Start" AlignItems="Center">
+                                <Button Style="{StaticResource M3PrimaryTonalButton}"
+                                        Text="导出到共享目录 (SAF)"
+                                        Margin="0,0,8,6"
+                                        IsVisible="{Binding CanExport}"
+                                        CommandParameter="{Binding .}"
+                                        Clicked="OnExportTaskClicked" />
+                                <Button Style="{StaticResource M3TonalButton}"
+                                        Text="重试"
+                                        Margin="0,0,8,6"
+                                        IsVisible="{Binding CanRetry}"
+                                        CommandParameter="{Binding .}"
+                                        Clicked="OnRetryTaskClicked" />
+                                <Button Style="{StaticResource M3DangerTonalButton}"
+                                        Text="取消"
+                                        Margin="0,0,8,6"
+                                        IsVisible="{Binding CanCancel}"
+                                        CommandParameter="{Binding .}"
+                                        Clicked="OnCancelTaskClicked" />
+                            </FlexLayout>
+                        </VerticalStackLayout>
+                    </Border>
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+
+            <CollectionView.Footer>
+                <BoxView HeightRequest="16" BackgroundColor="Transparent" />
+            </CollectionView.Footer>
+        </CollectionView>
+    </Grid>
+
+</ContentPage>

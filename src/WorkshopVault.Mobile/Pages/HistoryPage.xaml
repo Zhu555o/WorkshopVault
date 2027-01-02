@@ -1,0 +1,328 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:WorkshopVault.Mobile.Core.ViewModels;assembly=WorkshopVault.Mobile.Core"
+             xmlns:conv="clr-namespace:WorkshopVault.Mobile.Converters"
+             x:Class="WorkshopVault.Mobile.Pages.HistoryPage"
+             x:DataType="vm:MobileMainViewModel"
+             Title="历史版本">
+
+    <ContentPage.ToolbarItems>
+        <ToolbarItem Text="{Binding AuthActionText}"
+                     IconImageSource="icon_account.png"
+                     Clicked="OnOpenLoginClicked" />
+    </ContentPage.ToolbarItems>
+
+    <Grid RowDefinitions="Auto,*" Padding="16,12,16,0" RowSpacing="12">
+
+        <!-- Top Session Strip, Error Banner & M3 Search Pill -->
+        <VerticalStackLayout Grid.Row="0" Spacing="10">
+
+            <!-- Session Status Chip + Login Entry -->
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <Border Grid.Column="0" Style="{StaticResource M3AssistChip}" VerticalOptions="Center">
+                    <HorizontalStackLayout Spacing="8" VerticalOptions="Center">
+                        <Path Data="{conv:IconGeometry IconAccount}"
+                              Fill="{AppThemeBinding Light={StaticResource M3PrimaryBrushLight}, Dark={StaticResource M3PrimaryBrushDark}}"
+                              Aspect="Uniform"
+                              WidthRequest="16"
+                              HeightRequest="16"
+                              VerticalOptions="Center" />
+                        <Label Text="{Binding AuthBadgeText}"
+                               FontSize="12.5"
+                               FontAttributes="Bold"
+                               LineBreakMode="TailTruncation"
+                               VerticalOptions="Center" />
+                    </HorizontalStackLayout>
+                </Border>
+
+                <Button Grid.Column="1"
+                        Style="{StaticResource M3TonalButton}"
+                        Text="{Binding AuthActionText}"
+                        Clicked="OnOpenLoginClicked" />
+            </Grid>
+
+            <!-- M3 Search Pill -->
+            <Border Style="{StaticResource M3SearchPill}">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
+                    <Path Grid.Column="0"
+                          Data="{conv:IconGeometry IconSearch}"
+                          Fill="{AppThemeBinding Light={StaticResource M3OnSurfaceVariantBrushLight}, Dark={StaticResource M3OnSurfaceVariantBrushDark}}"
+                          Aspect="Uniform"
+                          WidthRequest="18"
+                          HeightRequest="18"
+                          VerticalOptions="Center" />
+
+                    <Entry Grid.Column="1"
+                           Style="{StaticResource M3MonoEntry}"
+                           Text="{Binding QueryInput, Mode=TwoWay}"
+                           Placeholder="粘贴工坊链接、数字 ID 或 ws:&lt;id&gt;"
+                           ReturnType="Search"
+                           ReturnCommand="{Binding QueryCommand}" />
+
+                    <Button Grid.Column="2"
+                            Style="{StaticResource M3TextButton}"
+                            Text="清空"
+                            IsVisible="{Binding QueryInput, Converter={StaticResource StringNotEmptyConverter}}"
+                            Command="{Binding ClearQueryCommand}" />
+
+                    <Button Grid.Column="3"
+                            Style="{StaticResource M3FilledButton}"
+                            Text="查询"
+                            Command="{Binding QueryCommand}" />
+                </Grid>
+            </Border>
+
+            <!-- Busy & Status Line -->
+            <HorizontalStackLayout Spacing="8" VerticalOptions="Center">
+                <ActivityIndicator IsRunning="{Binding IsBusy}"
+                                   IsVisible="{Binding IsBusy}"
+                                   WidthRequest="18"
+                                   HeightRequest="18" />
+                <Label Text="{Binding StatusMessage}"
+                       Style="{StaticResource M3SubtitleLabel}"
+                       LineBreakMode="TailTruncation"
+                       VerticalOptions="Center" />
+            </HorizontalStackLayout>
+
+            <!-- Error Banner -->
+            <Border Style="{StaticResource M3ErrorBanner}"
+                    IsVisible="{Binding HasErrorBanner}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <Label Grid.Column="0"
+                           Text="{Binding ErrorBannerText}"
+                           TextColor="{AppThemeBinding Light={StaticResource M3OnErrorContainerLight}, Dark={StaticResource M3OnErrorContainerDark}}"
+                           FontSize="13"
+                           VerticalOptions="Center" />
+                    <Button Grid.Column="1"
+                            Style="{StaticResource M3TextButton}"
+                            Text="关闭"
+                            TextColor="{AppThemeBinding Light={StaticResource M3OnErrorContainerLight}, Dark={StaticResource M3OnErrorContainerDark}}"
+                            Command="{Binding DismissErrorBannerCommand}" />
+                </Grid>
+            </Border>
+        </VerticalStackLayout>
+
+        <!-- Scrollable Body: Hero Card + Revisions List -->
+        <CollectionView Grid.Row="1"
+                        ItemsSource="{Binding Revisions}"
+                        SelectionMode="None">
+
+            <CollectionView.Header>
+                <VerticalStackLayout Spacing="12" Margin="0,0,0,10">
+
+                    <!-- Welcome Hero Card (when no item is loaded) -->
+                    <Border Style="{StaticResource M3CardHero}"
+                            IsVisible="{Binding HasCurrentItem, Converter={StaticResource InvertedBoolConverter}}">
+                        <VerticalStackLayout Spacing="10">
+                            <HorizontalStackLayout Spacing="12">
+                                <Border BackgroundColor="{AppThemeBinding Light={StaticResource M3PrimaryContainerLight}, Dark={StaticResource M3PrimaryContainerDark}}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Stroke="Transparent"
+                                        WidthRequest="48"
+                                        HeightRequest="48"
+                                        Padding="10">
+                                    <Path Data="{conv:IconGeometry IconVaultLogo}"
+                                          Fill="{AppThemeBinding Light={StaticResource M3OnPrimaryContainerBrushLight}, Dark={StaticResource M3OnPrimaryContainerBrushDark}}"
+                                          Aspect="Uniform" />
+                                </Border>
+                                <VerticalStackLayout VerticalOptions="Center" Spacing="2">
+                                    <Label Text="WorkshopVault" Style="{StaticResource M3HeadlineLabel}" />
+                                    <Label Text="Steam 创意工坊历史版本、差异对比与高速下载" Style="{StaticResource M3SubtitleLabel}" />
+                                </VerticalStackLayout>
+                            </HorizontalStackLayout>
+
+                            <Label Text="在上方粘贴任意 Steam 创意工坊物品链接、数字 ID 或合集链接即可开始查询。"
+                                   Style="{StaticResource M3SubtitleLabel}" />
+
+                            <!-- Recent Queries -->
+                            <VerticalStackLayout Spacing="6"
+                                                 IsVisible="{Binding RecentQueries.Count, Converter={StaticResource PositiveIntConverter}}">
+                                <Label Text="最近查询" Style="{StaticResource M3CaptionLabel}" />
+                                <FlexLayout BindableLayout.ItemsSource="{Binding RecentQueries}"
+                                            Wrap="Wrap"
+                                            JustifyContent="Start"
+                                            AlignItems="Center">
+                                    <BindableLayout.ItemTemplate>
+                                        <DataTemplate x:DataType="x:String">
+                                            <Button Style="{StaticResource M3ChipButton}"
+                                                    Text="{Binding .}"
+                                                    FontFamily="monospace"
+                                                    Margin="0,0,8,8"
+                                                    CommandParameter="{Binding .}"
+                                                    Clicked="OnRecentQueryClicked" />
+                                        </DataTemplate>
+                                    </BindableLayout.ItemTemplate>
+                                </FlexLayout>
+                            </VerticalStackLayout>
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <!-- Loaded Item Hero Card -->
+                    <Border Style="{StaticResource M3CardHero}"
+                            IsVisible="{Binding HasCurrentItem}">
+                        <VerticalStackLayout Spacing="10">
+                            <Label Text="{Binding ItemTitle}"
+                                   Style="{StaticResource M3HeadlineLabel}"
+                                   LineBreakMode="WordWrap" />
+
+                            <Border Style="{StaticResource M3TonalBadge}"
+                                    HorizontalOptions="Start"
+                                    IsVisible="{Binding ItemHintText, Converter={StaticResource StringNotEmptyConverter}}">
+                                <Label Text="{Binding ItemHintText}"
+                                       FontSize="12"
+                                       FontAttributes="Bold"
+                                       TextColor="{AppThemeBinding Light={StaticResource M3OnPrimaryContainerLight}, Dark={StaticResource M3OnPrimaryContainerDark}}" />
+                            </Border>
+
+                            <FlexLayout Wrap="Wrap" JustifyContent="Start" AlignItems="Center">
+                                <Border Style="{StaticResource M3AssistChip}" Margin="0,0,6,6">
+                                    <Label Style="{StaticResource M3MonoLabel}" Text="{Binding ItemAppIdText, StringFormat='AppID {0}'}" />
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Margin="0,0,6,6">
+                                    <Label Style="{StaticResource M3MonoLabel}" Text="{Binding ItemIdText, StringFormat='ID {0}'}" />
+                                </Border>
+                                <Border Style="{StaticResource M3TonalBadge}" Margin="0,0,6,6">
+                                    <Label Style="{StaticResource M3MonoLabel}"
+                                           TextColor="{AppThemeBinding Light={StaticResource M3OnPrimaryContainerLight}, Dark={StaticResource M3OnPrimaryContainerDark}}"
+                                           Text="{Binding ItemManifestText, StringFormat='Manifest {0}'}" />
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Margin="0,0,6,6">
+                                    <Label FontSize="12" Text="{Binding ItemSizeText, StringFormat='大小 {0}'}" />
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Margin="0,0,6,6">
+                                    <Label FontSize="12" Text="{Binding ItemUpdatedText, StringFormat='更新 {0}'}" />
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Margin="0,0,6,6">
+                                    <Label FontSize="12" Text="{Binding ItemVisibilityText}" />
+                                </Border>
+                            </FlexLayout>
+
+                            <FlexLayout Wrap="Wrap" JustifyContent="Start" AlignItems="Center">
+                                <Button Style="{StaticResource M3OutlinedButton}"
+                                        Text="复制 ID"
+                                        Margin="0,0,8,8"
+                                        Command="{Binding CopyItemIdCommand}" />
+                                <Button Style="{StaticResource M3OutlinedButton}"
+                                        Text="复制 Manifest"
+                                        Margin="0,0,8,8"
+                                        Command="{Binding CopyManifestCommand}" />
+                                <Button Style="{StaticResource M3TonalButton}"
+                                        Text="工坊页面"
+                                        Margin="0,0,8,8"
+                                        Command="{Binding OpenItemUrlCommand}" />
+                                <Button Style="{StaticResource M3FilledButton}"
+                                        Text="下载最新版 (旧版 UGC)"
+                                        Margin="0,0,8,8"
+                                        IsVisible="{Binding IsLegacyUgc}"
+                                        Command="{Binding DownloadLatestCommand}" />
+                            </FlexLayout>
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <!-- Local History Search & Action Bar -->
+                    <Border Style="{StaticResource M3Card}"
+                            IsVisible="{Binding HasCurrentItem}">
+                        <VerticalStackLayout Spacing="10">
+                            <Border Style="{StaticResource M3InputContainer}">
+                                <Entry Text="{Binding HistorySearchText, Mode=TwoWay}"
+                                       Placeholder="本地筛选更新说明、Manifest、日期或 #…" />
+                            </Border>
+
+                            <Label Text="{Binding HistorySummaryText}"
+                                   Style="{StaticResource M3SubtitleLabel}" />
+
+                            <FlexLayout Wrap="Wrap" JustifyContent="Start" AlignItems="Center">
+                                <Button Style="{StaticResource M3PrimaryTonalButton}"
+                                        Text="拉取全部历史"
+                                        Margin="0,0,8,8"
+                                        Command="{Binding FetchAllHistoryCommand}" />
+                                <Button Style="{StaticResource M3OutlinedButton}"
+                                        Text="强制刷新"
+                                        Margin="0,0,8,8"
+                                        Command="{Binding RefreshHistoryCommand}" />
+                                <Button Style="{StaticResource M3TextButton}"
+                                        Text="全选"
+                                        Margin="0,0,4,8"
+                                        Command="{Binding SelectAllRevisionsCommand}" />
+                                <Button Style="{StaticResource M3TextButton}"
+                                        Text="清空"
+                                        Margin="0,0,8,8"
+                                        Command="{Binding ClearRevisionSelectionCommand}" />
+                                <Button Style="{StaticResource M3TonalButton}"
+                                        Text="下载所选"
+                                        Margin="0,0,8,8"
+                                        Command="{Binding DownloadSelectedRevisionsCommand}" />
+                                <Button Style="{StaticResource M3TonalButton}"
+                                        Text="对比所选 2 项"
+                                        Margin="0,0,8,8"
+                                        Command="{Binding CompareSelectedRevisionsCommand}" />
+                            </FlexLayout>
+                        </VerticalStackLayout>
+                    </Border>
+                </VerticalStackLayout>
+            </CollectionView.Header>
+
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="vm:MobileRevisionRow">
+                    <Border Style="{StaticResource M3CardHigh}" Margin="0,0,0,10">
+                        <VerticalStackLayout Spacing="8">
+                            <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
+                                <CheckBox Grid.Column="0"
+                                          IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                          VerticalOptions="Center" />
+
+                                <Label Grid.Column="1"
+                                       Text="{Binding Index, StringFormat='#{0}'}"
+                                       Style="{StaticResource M3MonoLabel}"
+                                       TextColor="{AppThemeBinding Light={StaticResource M3OutlineLight}, Dark={StaticResource M3OutlineDark}}"
+                                       VerticalOptions="Center" />
+
+                                <Label Grid.Column="2"
+                                       Text="{Binding DateText}"
+                                       Style="{StaticResource M3SubtitleLabel}"
+                                       VerticalOptions="Center" />
+
+                                <Border Grid.Column="3"
+                                        Style="{StaticResource M3TonalBadge}"
+                                        VerticalOptions="Center"
+                                        IsVisible="{Binding TagText, Converter={StaticResource StringNotEmptyConverter}}">
+                                    <Label Text="{Binding TagText}"
+                                           FontSize="11.5"
+                                           FontAttributes="Bold"
+                                           TextColor="{AppThemeBinding Light={StaticResource M3OnPrimaryContainerLight}, Dark={StaticResource M3OnPrimaryContainerDark}}" />
+                                </Border>
+                            </Grid>
+
+                            <Border Style="{StaticResource M3CardInset}" Padding="10,6">
+                                <Label Text="{Binding ManifestText, StringFormat='Manifest: {0}'}"
+                                       Style="{StaticResource M3MonoAccentLabel}" />
+                            </Border>
+
+                            <Label Text="{Binding Summary}"
+                                   FontSize="13.5"
+                                   MaxLines="3"
+                                   LineBreakMode="TailTruncation" />
+
+                            <HorizontalStackLayout Spacing="8">
+                                <Button Style="{StaticResource M3PrimaryTonalButton}"
+                                        Text="下载此版本"
+                                        CommandParameter="{Binding .}"
+                                        Clicked="OnDownloadRevisionClicked" />
+                                <Button Style="{StaticResource M3OutlinedButton}"
+                                        Text="校验本地"
+                                        CommandParameter="{Binding .}"
+                                        Clicked="OnVerifyRevisionClicked" />
+                            </HorizontalStackLayout>
+                        </VerticalStackLayout>
+                    </Border>
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+
+            <CollectionView.Footer>
+                <BoxView HeightRequest="16" BackgroundColor="Transparent" />
+            </CollectionView.Footer>
+        </CollectionView>
+    </Grid>
+
+</ContentPage>

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Material Design 3 Dark Tonal System (Deep Cobalt / Ice-Blue seed) -->
+    <color name="m3_surface">#111318</color>
+    <color name="m3_surface_container_lowest">#0B0D12</color>
+    <color name="m3_surface_container_low">#191C22</color>
+    <color name="m3_surface_container">#1E2128</color>
+    <color name="m3_surface_container_high">#282B34</color>
+    <color name="m3_surface_container_highest">#333742</color>
+
+    <color name="m3_primary">#A8C7FA</color>
+    <color name="m3_on_primary">#062E6F</color>
+    <color name="m3_primary_container">#0B4392</color>
+    <color name="m3_on_primary_container">#D3E3FD</color>
+
+    <color name="m3_secondary">#BEC6DC</color>
+    <color name="m3_on_secondary">#283141</color>
+    <color name="m3_secondary_container">#384457</color>
+    <color name="m3_on_secondary_container">#DAE2F9</color>
+
+    <color name="m3_tertiary">#DDBCE0</color>
+    <color name="m3_on_tertiary">#3F2844</color>
+    <color name="m3_tertiary_container">#573E5C</color>
+    <color name="m3_on_tertiary_container">#FAD8FD</color>
+
+    <color name="m3_error">#F2B8B5</color>
+    <color name="m3_on_error">#601410</color>
+    <color name="m3_error_container">#8C1D18</color>
+    <color name="m3_on_error_container">#F9DEDC</color>
+
+    <color name="m3_on_surface">#E3E2E9</color>
+    <color name="m3_on_surface_variant">#C4C6D0</color>
+    <color name="m3_outline">#8E9099</color>
+    <color name="m3_outline_variant">#434752</color>
+</resources>

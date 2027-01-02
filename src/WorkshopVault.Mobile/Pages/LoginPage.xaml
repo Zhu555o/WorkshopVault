@@ -1,0 +1,191 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:WorkshopVault.Mobile.Core.ViewModels;assembly=WorkshopVault.Mobile.Core"
+             xmlns:conv="clr-namespace:WorkshopVault.Mobile.Converters"
+             x:Class="WorkshopVault.Mobile.Pages.LoginPage"
+             x:DataType="vm:MobileLoginViewModel"
+             Title="Steam 账号登录">
+
+    <ScrollView>
+        <VerticalStackLayout Padding="16,14,16,28" Spacing="14">
+
+            <!-- Brand Header Card -->
+            <Border Style="{StaticResource M3CardHero}">
+                <VerticalStackLayout Spacing="10">
+                    <HorizontalStackLayout Spacing="12">
+                        <Border BackgroundColor="{AppThemeBinding Light={StaticResource M3PrimaryContainerLight}, Dark={StaticResource M3PrimaryContainerDark}}"
+                                StrokeShape="RoundRectangle 14"
+                                Stroke="Transparent"
+                                WidthRequest="44"
+                                HeightRequest="44"
+                                Padding="10">
+                            <Path Data="{conv:IconGeometry IconKey}"
+                                  Fill="{AppThemeBinding Light={StaticResource M3OnPrimaryContainerBrushLight}, Dark={StaticResource M3OnPrimaryContainerBrushDark}}"
+                                  Aspect="Uniform" />
+                        </Border>
+                        <VerticalStackLayout VerticalOptions="Center" Spacing="2">
+                            <Label Text="登录 Steam 账号" Style="{StaticResource M3HeadlineLabel}" />
+                            <Label Text="直连 Steam 服务器，用于访问非公开或需要权限的创意工坊物品" Style="{StaticResource M3SubtitleLabel}" />
+                        </VerticalStackLayout>
+                    </HorizontalStackLayout>
+
+                    <FlexLayout Wrap="Wrap" JustifyContent="Start" AlignItems="Center">
+                        <Border Style="{StaticResource M3AssistChip}" Margin="0,0,8,4">
+                            <Label Text="{Binding CurrentAccountText}" FontSize="12" FontAttributes="Bold" />
+                        </Border>
+                        <Border Style="{StaticResource M3TonalBadge}" Margin="0,0,8,4">
+                            <Label Text="{Binding CredentialBackendName}"
+                                   FontSize="11.5"
+                                   TextColor="{AppThemeBinding Light={StaticResource M3OnPrimaryContainerLight}, Dark={StaticResource M3OnPrimaryContainerDark}}" />
+                        </Border>
+                    </FlexLayout>
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- M3 Segmented Mode Switch -->
+            <Border Style="{StaticResource M3CardLow}" Padding="6">
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                    <Button Grid.Column="0"
+                            Text="QR 扫码登录"
+                            Style="{StaticResource M3TextButton}"
+                            Command="{Binding SelectQrModeCommand}">
+                        <Button.Triggers>
+                            <DataTrigger TargetType="Button" Binding="{Binding IsQrMode}" Value="True">
+                                <Setter Property="Style" Value="{StaticResource M3PrimaryTonalButton}" />
+                            </DataTrigger>
+                        </Button.Triggers>
+                    </Button>
+
+                    <Button Grid.Column="1"
+                            Text="账密 + Steam Guard"
+                            Style="{StaticResource M3TextButton}"
+                            Command="{Binding SelectCredentialModeCommand}">
+                        <Button.Triggers>
+                            <DataTrigger TargetType="Button" Binding="{Binding IsCredentialMode}" Value="True">
+                                <Setter Property="Style" Value="{StaticResource M3PrimaryTonalButton}" />
+                            </DataTrigger>
+                        </Button.Triggers>
+                    </Button>
+                </Grid>
+            </Border>
+
+            <!-- QR Code Mode Card -->
+            <Border Style="{StaticResource M3Card}" IsVisible="{Binding IsQrMode}">
+                <VerticalStackLayout Spacing="14" HorizontalOptions="Fill">
+                    <Border BackgroundColor="White"
+                            StrokeShape="RoundRectangle 18"
+                            Stroke="Transparent"
+                            WidthRequest="224"
+                            HeightRequest="224"
+                            Padding="12"
+                            HorizontalOptions="Center">
+                        <Grid>
+                            <Image Source="{Binding QrPngBytes, Converter={StaticResource BytesToImageSourceConverter}}"
+                                   Aspect="AspectFit"
+                                   IsVisible="{Binding HasQrImage}" />
+                            <VerticalStackLayout HorizontalOptions="Center"
+                                                 VerticalOptions="Center"
+                                                 Spacing="8"
+                                                 IsVisible="{Binding HasQrImage, Converter={StaticResource InvertedBoolConverter}}">
+                                <Path Data="{conv:IconGeometry IconQr}"
+                                      Fill="#5B5E68"
+                                      Aspect="Uniform"
+                                      WidthRequest="44"
+                                      HeightRequest="44"
+                                      HorizontalOptions="Center" />
+                                <Label Text="点击下方生成二维码"
+                                       TextColor="#5B5E68"
+                                       FontSize="12.5"
+                                       HorizontalTextAlignment="Center" />
+                            </VerticalStackLayout>
+                        </Grid>
+                    </Border>
+
+                    <Button Style="{StaticResource M3FilledButton}"
+                            Text="生成 / 刷新登录二维码"
+                            Command="{Binding StartQrLoginCommand}" />
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- Credential + Steam Guard Mode Card -->
+            <Border Style="{StaticResource M3Card}" IsVisible="{Binding IsCredentialMode}">
+                <VerticalStackLayout Spacing="10">
+                    <Label Text="Steam 用户名" Style="{StaticResource M3CaptionLabel}" />
+                    <Border Style="{StaticResource M3InputContainer}">
+                        <Entry Text="{Binding Username, Mode=TwoWay}"
+                               Placeholder="输入 Steam 账号名"
+                               ReturnType="Next" />
+                    </Border>
+
+                    <Label Text="密码（仅直连 Steam，绝不落盘）" Style="{StaticResource M3CaptionLabel}" />
+                    <Border Style="{StaticResource M3InputContainer}">
+                        <Entry Text="{Binding Password, Mode=TwoWay}"
+                               Placeholder="输入密码"
+                               IsPassword="True"
+                               ReturnType="Done"
+                               ReturnCommand="{Binding StartCredentialLoginCommand}" />
+                    </Border>
+
+                    <Button Style="{StaticResource M3FilledButton}"
+                            Text="登录 Steam"
+                            Margin="0,6,0,0"
+                            Command="{Binding StartCredentialLoginCommand}" />
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- Remember Me (Android Keystore) -->
+            <Border Style="{StaticResource M3CardLow}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <VerticalStackLayout Grid.Column="0" VerticalOptions="Center" Spacing="2">
+                        <Label Text="{Binding RememberLabel}" FontSize="14" FontAttributes="Bold" />
+                        <Label Text="Refresh Token 使用 AndroidKeyStore AES-256-GCM 硬件加密存储，不可用时自动 Fail-Closed 拒绝明文落盘。"
+                               Style="{StaticResource M3CaptionLabel}" />
+                    </VerticalStackLayout>
+                    <Switch Grid.Column="1"
+                            IsToggled="{Binding RememberMe, Mode=TwoWay}"
+                            VerticalOptions="Center" />
+                </Grid>
+            </Border>
+
+            <!-- Status & Error Feedback -->
+            <Border Style="{StaticResource M3CardHigh}">
+                <HorizontalStackLayout Spacing="10" VerticalOptions="Center">
+                    <ActivityIndicator IsRunning="{Binding IsBusy}"
+                                       IsVisible="{Binding IsBusy}"
+                                       WidthRequest="20"
+                                       HeightRequest="20" />
+                    <Label Text="{Binding StatusText}"
+                           Style="{StaticResource M3SubtitleLabel}"
+                           VerticalOptions="Center" />
+                </HorizontalStackLayout>
+            </Border>
+
+            <Border Style="{StaticResource M3ErrorBanner}" IsVisible="{Binding HasError}">
+                <Label Text="{Binding ErrorText}"
+                       TextColor="{AppThemeBinding Light={StaticResource M3OnErrorContainerLight}, Dark={StaticResource M3OnErrorContainerDark}}"
+                       FontSize="13" />
+            </Border>
+
+            <!-- Bottom Actions -->
+            <FlexLayout Wrap="Wrap" JustifyContent="End" AlignItems="Center">
+                <Button Style="{StaticResource M3DangerTonalButton}"
+                        Text="{Binding LogoutActionText}"
+                        Margin="0,0,8,8"
+                        IsVisible="{Binding IsBusy, Converter={StaticResource InvertedBoolConverter}}"
+                        Command="{Binding LogoutCommand}" />
+                <Button Style="{StaticResource M3OutlinedButton}"
+                        Text="取消登录"
+                        Margin="0,0,8,8"
+                        IsVisible="{Binding IsBusy}"
+                        Command="{Binding CancelActiveCommand}" />
+                <Button Style="{StaticResource M3TonalButton}"
+                        Text="返回"
+                        Margin="0,0,0,8"
+                        Clicked="OnCloseClicked" />
+            </FlexLayout>
+
+        </VerticalStackLayout>
+    </ScrollView>
+
+</ContentPage>

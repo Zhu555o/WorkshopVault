@@ -107,6 +107,15 @@ public sealed class WorkshopOptions
 
     internal int EffectiveParallelism => Math.Clamp(CdnParallelism, 1, 64);
 
+    private static Func<string?>? _androidDefaultDataDirectoryProvider;
+
+    /// <summary>
+    /// Registers a platform provider for the default Android data directory (for example,
+    /// <c>Path.Combine(Context.FilesDir.AbsolutePath, "WorkshopVault")</c>). Pass <c>null</c> to clear.
+    /// </summary>
+    public static void RegisterAndroidDefaultDataDirectoryProvider(Func<string?>? provider) =>
+        Volatile.Write(ref _androidDefaultDataDirectoryProvider, provider);
+
     public static string GetDefaultDataDirectory() =>
         ResolveDefaultDataDirectory(
             OperatingSystem.IsWindows(),
@@ -115,7 +124,8 @@ public sealed class WorkshopOptions
             Environment.GetEnvironmentVariable,
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            Path.GetTempPath());
+            Path.GetTempPath(),
+            isAndroid: OperatingSystem.IsAndroid());
 
     internal static string ResolveDefaultDataDirectory(
         bool isWindows,
@@ -124,8 +134,27 @@ public sealed class WorkshopOptions
         Func<string, string?> getEnv,
         string? localAppData,
         string? userProfile,
-        string tempPath)
+        string tempPath,
+        bool isAndroid = false,
+        Func<string?>? androidProvider = null)
     {
+        if (isAndroid)
+        {
+            var effectiveProvider = androidProvider ?? Volatile.Read(ref _androidDefaultDataDirectoryProvider);
+            var provided = effectiveProvider?.Invoke();
+            if (!string.IsNullOrWhiteSpace(provided))
+                return Path.GetFullPath(provided.Trim());
+
+            if (!string.IsNullOrWhiteSpace(localAppData))
+                return Path.Combine(localAppData.Trim(), "WorkshopVault");
+            if (!string.IsNullOrWhiteSpace(userProfile))
+                return Path.Combine(userProfile.Trim(), "WorkshopVault");
+            if (!string.IsNullOrWhiteSpace(tempPath))
+                return Path.Combine(tempPath.Trim(), "WorkshopVault");
+
+            return Path.Combine(AppContext.BaseDirectory, "data");
+        }
+
         string? baseDir = null;
 
         if (isLinux)

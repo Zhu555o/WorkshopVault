@@ -1,6 +1,6 @@
 # WorkshopVault 遗留问题台账与待验证边界（`docs/KNOWN_ISSUES.md`）
 
-> **更新日期**：2027-01-02 | **状态**：`r5-review-07` 全部 5 项代码审查遗留问题均已修复并归档；当前仅保留待实机/实网手工验证边界与 1 项待确认的 CI 日志观测记录。
+> **更新日期**：2027-01-02 | **状态**：`r5-review-07` 全部 5 项代码审查遗留问题均已修复并归档；当前仅保留待实机/实网手工验证边界与 2 项待确认的 CI 日志观测记录。
 >
 > 历次审计中**已修复并配回归测试**的完整技术细节归档在 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)。
 
@@ -24,6 +24,19 @@
 
 ## 2. CI 观测附注（待认证 `gh` 核查日志）
 
+- **观测到的 `3e72af2` 6 目标 CI Run #6 部分失败（待查日志）**：
+  - **Run**：GitHub Actions Run #6（[`53254728589`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53254728589)，提交 `3e72af2`，分支 `main`）：
+    - `Build, Test & Publish (win-x64)`（`windows-latest`，Job `164919863163`）：**SUCCESS**
+    - `Build, Test & Publish (win-arm64)`（`windows-11-arm`，Job `164919862981`）：**SUCCESS**
+    - `Build, Test & Publish CLI (linux-arm64)`（`ubuntu-24.04-arm`，Job `164919863250`）：**SUCCESS**
+    - `Build, Test & Publish CLI (linux-x64)`（`ubuntu-latest`，Job `164919863318`）：**FAILURE**（Step 6 `Run cross-platform tests (Release)` 退出码 `1`）
+    - `Build, Test & Publish CLI (osx-arm64)`（`macos-latest`，Job `164919863213`）：**FAILURE**（Step 6 `Run cross-platform tests (Release)` 退出码 `1`）
+    - `Create GitHub Release`（Job `164920587146`）：`skipped`（非 Tag 触发）
+  - **待办核查**：公开 REST API 无法下载原始步骤日志或 TRX 工件（HTTP `403`）。在认证 `gh` 后执行以下命令确认具体失败用例：
+    ```powershell
+    gh run view 53254728589 --job 164919863318 --log-failed
+    gh run view 53254728589 --job 164919863213 --log-failed
+    ```
 - **观测到的 `015cc82` macOS CI Run #5 偶发失败（待查日志）**：
   - **Run / Job**：GitHub Actions Run #5（[`53173919575`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53173919575)，提交 `015cc82`，分支 `main`）中 `Build, Test & Publish CLI (osx-arm64)`（`macos-latest`，Job [`164662046968`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53173919575/job/164662046968)）在 Step 6 `Run cross-platform tests (Release)` 以退出码 `1` 失败（同次运行中 `windows-latest` 与 `ubuntu-latest` 均成功）。
   - **上下文判断**：`015cc82` 仅修改文档、`.gitattributes` 与 `scripts/verify.ps1`（零 `src/` 与 `tests/` 源码改动），而前序提交 `b4978ec` 在 20 分钟前的 Run #3（`main`）与 Run #4（`v0.1.1`）两次均在 `macos-latest` 上全量通过，大概率为 macOS runner 上的偶发测试抖动（flake）。
@@ -39,4 +52,5 @@
 - 原生 macOS（APFS / HFS+）卷 `statfs` + `pathconf` 探测与真实 macOS Keychain（`security -i`）交互；
 - 真实 Linux Secret Service 守护进程（`secret-tool`）与 ext4 文件系统实测（x64 与 `linux-arm64`）；
 - 原生 Windows ARM64（`win-arm64`）WPF 桌面渲染与单文件启动核验（除 `windows-11-arm` CI 冒烟外）；
+- Android `.NET 10 MAUI`（`net10.0-android`）CI `build-android` APK 打包与真实 Android 11+ 真机端到端验证（AndroidKeyStore AES-256-GCM 凭据保存/恢复/清除、Bionic `LegacyDownloader` 断点续传、SAF `ACTION_OPEN_DOCUMENT_TREE` 共享目录导出、M3 深色/浅色视觉布局）；
 - 真实 Steam 账号登录态（QR / Steam Guard / DPAPI / 私有物品 / 跨账号切换）端到端实网验证（手工验证命令见 [`docs/HANDOVER.md`](./HANDOVER.md) 第 5.1 节）。

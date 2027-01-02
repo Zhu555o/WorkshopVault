@@ -1,6 +1,6 @@
 # WorkshopVault 工程交接文档（Engineering Handover）
 
-> **最后更新**：2027-01-02 | **仓库**：https://github.com/Zhu555o/WorkshopVault | **目标版本**：`v0.1.1`（`Directory.Build.props` 已升级至 `0.1.1`，CI/Release 矩阵已扩展至 6 目标：Windows `win-x64`/`win-arm64` 单文件 exe 与 Linux `linux-x64`/`linux-arm64`、macOS `osx-arm64`/`osx-x64` CLI 压缩包；历史审计台账见 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)） | **分支**：`main`
+> **最后更新**：2027-01-02 | **仓库**：https://github.com/Zhu555o/WorkshopVault | **目标版本**：`v0.1.1`（`Directory.Build.props` 已升级至 `0.1.1`，CI/Release 矩阵已扩展至 7 目标：Windows `win-x64`/`win-arm64` 单文件 exe、Linux `linux-x64`/`linux-arm64`、macOS `osx-arm64`/`osx-x64` CLI 压缩包与 Android `net10.0-android` Material Design 3 APK；历史审计台账见 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)） | **分支**：`main`
 >
 > **AI 创作说明**：本项目主体代码、Material Design 3 WPF 界面、测试与文档由 **Antigravity（Google DeepMind AI 助手 / Gemini 多智能体 Swarm）** 与 **Codex（OpenAI Codex / GPT-6.3-Astra）** 在 **Zhu555o** 指导下协作完成，并经过多轮独立只读代码审查与视觉渲染核验。`r5-review-07` 检出的 5 项边界问题已全部修复并归档至 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)；交接时请重点关注 [`docs/INVARIANTS.md`](./INVARIANTS.md) 中的并发与安全不变量，以及 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md) 中的实机/实网验证清单与 CI 观测记录。
 
@@ -23,20 +23,21 @@
 
 ```text
 WorkshopVault/
-├── WorkshopVault.sln               # 解决方案（6 个项目：Core + App + Cli + 3 个测试项目）
+├── WorkshopVault.sln               # 主解决方案（8 个项目：Core + App + Cli + Mobile.Core + 4 个测试项目）
+├── WorkshopVault.Mobile.sln        # Android 移动端独立解决方案（Core + Mobile.Core + Mobile + Mobile.Tests，避免无 maui-android 时破坏桌面/Unix 构建）
 ├── Directory.Build.props           # 版本号 (0.1.1)、版权、通用编译属性
 ├── .gitattributes                  # 自动统一文本行尾与二进制标记
 ├── LICENSE                         # MITNC-1.1 (MIT + No Capture License)
 ├── AGENTS.md                       # 仓根项目路由地图、工作原则与高危红线
 ├── README.md / README.zh-CN.md     # 英文与简体中文说明
 ├── scripts/
-│   └── verify.ps1                  # 一键验收脚本（清代理、零警告构建、测试、CLI 冒烟、YAML 校验、git diff）
+│   └── verify.ps1                  # 一键验收脚本（清代理、零警告构建、4 套测试、CLI 冒烟、YAML 校验、git diff）
 ├── docs/
-│   ├── INVARIANTS.md               # 模块级架构与实现不变量权威源
+│   ├── INVARIANTS.md               # 模块级架构与实现不变量权威源（含 Android Bionic/Keystore/SAF/MAUI）
 │   ├── KNOWN_ISSUES.md             # 遗留问题收口状态（5/5 已归档）、CI 观测附注与待实机验证项
 │   ├── HANDOVER.md                 # 本交接文档
-│   └── AUDIT_LOG.md                # 历次审计中已解决问题的历史台账
-├── .github/workflows/ci.yml        # CI/CD（6 目标矩阵：win-x64/win-arm64 + linux-x64/linux-arm64/osx-arm64/osx-x64 + Tag Release）
+│   └── AUDIT_LOG.md                # 历次审计与演进里程碑历史台账
+├── .github/workflows/ci.yml        # CI/CD（7 目标矩阵：win-x64/win-arm64 + linux-x64/linux-arm64/osx-arm64/osx-x64 + Android APK + Tag Release）
 ├── notices/                        # 内置许可与上游声明（编译时自动嵌入 exe / Cli）
 │   ├── rimarcho-mit.txt            # 保留原 RimArcho MIT 声明 (Copyright (c) 2026 Touman Lin)
 │   ├── lgpl-2.1.txt / steamkit.txt # SteamKit2 3.5.0 GNU LGPL 2.1
@@ -77,30 +78,44 @@ WorkshopVault/
 │   │   └── Gui/                    # Icons.xaml、Theme.xaml（含 M3 键盘焦点环与按区域设置的垂直滚动条滑块最小高度）、
 │   │                               # WindowChromeHelper.cs、WpfServices.cs、GuiApp.xaml[.cs]、MainWindow.xaml[.cs]、
 │   │                               # LoginDialog.xaml[.cs]、SettingsDialog.xaml[.cs]（4 页签：通用设置 / 下载与网络 / 许可证 / 关于）
-│   └── WorkshopVault.Cli/          # 跨平台无 WPF CLI 入口 (net10.0, Exe；链接 App 的 Cli/Services/Settings)
-│       ├── Program.cs              # 独立 CLI 宿主（拒绝 --gui，嵌入 notices/*）
-│       └── WorkshopVault.Cli.csproj
+│   ├── WorkshopVault.Cli/          # 跨平台无 WPF CLI 入口 (net10.0, Exe；链接 App 的 Cli/Services/Settings)
+│   │   ├── Program.cs              # 独立 CLI 宿主（拒绝 --gui，嵌入 notices/*）
+│   │   └── WorkshopVault.Cli.csproj
+│   ├── WorkshopVault.Mobile.Core/  # 纯 net10.0 移动端核心（Keystore 凭据、SAF 导出、异步 ViewModels、内置许可证）
+│   │   ├── Auth/AndroidKeystoreCredentialStore.cs # IPlatformCredentialStore 硬件 AES-256-GCM Fail-Closed 实现
+│   │   ├── Storage/SafExportService.cs # 80 KiB 流式 SAF 导出（逐级拒绝符号链接）
+│   │   ├── Services/LicenseTextProvider.cs # 嵌入 LICENSE + notices/*.txt
+│   │   └── ViewModels/             # MobileMainViewModel / MobileLoginViewModel / MobileSettingsViewModel / IMobileUiServices
+│   └── WorkshopVault.Mobile/       # Android .NET 10 MAUI Material Design 3 客户端 (net10.0-android, UseMaterial3=true)
+│       ├── MauiProgram.cs / App.xaml[.cs] / AppShell.xaml[.cs] # 5 页签 M3 TabBar + login 路由
+│       ├── Pages/                  # HistoryPage / ComparePage / CollectionPage / QueuePage / LoginPage / SettingsPage
+│       ├── Resources/              # Deep Cobalt Dark/Light M3 配色与图标矢量资源
+│       └── Platforms/Android/      # AndroidPlatformBootstrap / AndroidKeystoreCipher / AndroidSafDocumentTree / AndroidMobileUiServices / MainActivity
 └── tests/
-    ├── WorkshopVault.Tests/        # 513 项 Core 单元、环回 HTTP、并发压测与回归测试
+    ├── WorkshopVault.Tests/        # 568 项 Core 单元、环回 HTTP、并发压测、时间戳保留、Android 兼容与回归测试
+    │   ├── AndroidCoreCompatibilityTests.cs # 43 项 Android 数据目录、IPlatformCredentialStore 工厂与 Bionic 路径/O_PATH/FUSE 回归
     │   ├── CoreRegressionTests.cs  # 旧版 UGC、进度单调性、CM 重试、登录回滚与异步凭据清理回归
     │   ├── LegacyHardeningRegressionTests.cs # 112 项旧版保留名 HFS+ 可忽略字符与 255 B UTF-8 控制名/代理对回归
     │   ├── PlatformCredentialStoreTests.cs # 154 项跨平台凭据后端、进程、锁及 macOS APFS/HFS+ 卷探测测试
-    │   └── SessionLeaseRegressionTests.cs # 20 项 SessionLease 前置与跨账号切代零越期发包回归
-    ├── WorkshopVault.App.Tests/    # 77 项 CLI、设置、关于元数据/HTTPS 校验、ViewModel 与路由测试
-    └── WorkshopVault.Cli.Tests/    # 7 项跨平台 CLI 进程测试（命令、超时清理及终端输入）
-        └── CliExecutableSmokeTests.cs
+    │   ├── SessionLeaseRegressionTests.cs # 20 项 SessionLease 前置与跨账号切代零越期发包回归
+    │   └── TimestampPreservationTests.cs # 12 项历史版本原始修改时间保留（Depot/复用/符号链接防护/Fail-Safe 句柄/Legacy 200/206/416/回退/关闭）测试
+    ├── WorkshopVault.App.Tests/    # 79 项 CLI、设置、关于元数据/HTTPS 校验、ViewModel 与路由测试
+    ├── WorkshopVault.Cli.Tests/    # 7 项跨平台 CLI 进程测试（命令、超时清理及终端输入）
+    │   └── CliExecutableSmokeTests.cs
+    └── WorkshopVault.Mobile.Tests/ # 33 项移动端核心测试（AndroidKeystore AES-GCM/锁内加密/工厂集成、SAF 导出、ViewModels 与 13 项许可标记）
 ```
 
 ---
 
 ## 3. 关键架构与并发不变量
 
-为避免多份文档漂移，来自多轮独立审查的全部模块级技术不变量已统一收口至 [`docs/INVARIANTS.md`](./INVARIANTS.md)，按以下四个子系统组织：
+为避免多份文档漂移，来自多轮独立审查的全部模块级技术不变量已统一收口至 [`docs/INVARIANTS.md`](./INVARIANTS.md)，按以下五个子系统组织：
 
 1. **Steam 会话代次、并发与缓存隔离**：`ConnectionPhase` / `_sessionGeneration` / `SessionLease`、`HandleLoggedOn`/`HandleLoggedOff` 非阻塞与锁外取消、`PublicCache` 跨下载取消隔离、`GetOrFetchCachedAsync`/`ServerAccess` 失败驱逐、`CreateIndexedLookahead` 按索引建键、`ChunkProgressTracker` 单调非负、非 OK `ResultCode` 与 CM 有限重试。
 2. **文件系统安全、断点续传与旧版 UGC 下载**：`PartialStore` `.lock` 互斥、`IsLegacyUgc` `/ugc/{handle}/` 精确匹配与严格钉死、目录句柄（Windows `0x81` / Unix `openat` + `O_NOFOLLOW` + `flock`）、Unicode 保留内部文件名改写、`.partial.meta` v3 与 RFC 9110 `Content-Range` / 强 ETag 校验。
 3. **跨平台凭据存储与隐私零泄露**：零 `argv` 传密与内存清零、`stdin`/`stdout`/`stderr` 字节上限与截断标记、`LoadStrict` 预检/CAS、macOS 卷感知规范化与单向迁移标记、Linux `ForgetMatching` 唯一完整属性块校验、Fail-Closed 策略。
 4. **WPF Material Design 3 UI 与控制台宿主**：`ConsoleHost` 三槽句柄归属与统一回滚、`_connectGate` 并发重连与后台释放、M3 模板/焦点环/滚动条/外部 HTTPS 校验与 `1024×680` 布局边界。
+5. **Android Bionic `libc`、Android Keystore 凭据、SAF 导出与 `.NET 10 MAUI` Material Design 3**：Android 默认数据目录与 Bionic `O_LARGEFILE`/`O_PATH`/SELinux 锚点回退及 FUSE 安全 `/proc/self/fd` 校验、`AndroidKeystoreCredentialStore`（硬件 AES-256-GCM/AAD/锁内加密/CAS/Fail-Closed 与禁备份明文）、`SafExportService` 80 KiB 流式无符号链接导出，以及 `WorkshopVault.Mobile.Core` / `WorkshopVault.Mobile.sln` 隔离与 M3 ViewModel 约束。
 
 修改上述任一模块前请直接查阅 [`docs/INVARIANTS.md`](./INVARIANTS.md)。
 
@@ -122,16 +137,21 @@ pwsh -NoProfile -File scripts/verify.ps1
 dotnet build WorkshopVault.sln -c Debug -m:1 -nodeReuse:false -p:TreatWarningsAsErrors=true
 dotnet build WorkshopVault.sln -c Release -m:1 -nodeReuse:false -p:TreatWarningsAsErrors=true
 
-# 2. 清除当前进程的代理变量，运行全部 597 项测试（513 Core + 77 App + 7 CLI）
+# 2. 清除当前进程的代理变量，运行全部 687 项测试（568 Core + 79 App + 7 CLI + 33 Mobile）
 Remove-Item Env:http_proxy, Env:https_proxy, Env:HTTP_PROXY, Env:HTTPS_PROXY -ErrorAction SilentlyContinue
 dotnet test tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release --no-build
 dotnet test tests/WorkshopVault.App.Tests/WorkshopVault.App.Tests.csproj -c Release --no-build
 dotnet test tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release --no-build
+dotnet test tests/WorkshopVault.Mobile.Tests/WorkshopVault.Mobile.Tests.csproj -c Release --no-build
 
 # Linux / macOS 直接构建并测试跨平台项目
 dotnet build src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release
 dotnet test tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release
 dotnet test tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release
+dotnet test tests/WorkshopVault.Mobile.Tests/WorkshopVault.Mobile.Tests.csproj -c Release
+
+# 5. 构建 Android .NET 10 MAUI Release APK（需安装 maui-android 工作负载与 JDK 21；解决方案见 WorkshopVault.Mobile.sln）
+dotnet build src/WorkshopVault.Mobile/WorkshopVault.Mobile.csproj -c Release -f net10.0-android -p:AndroidPackageFormat=apk -p:TreatWarningsAsErrors=true
 
 # 3. 发布单文件自包含 Windows 二进制 -> dist\WorkshopVault.exe（支持 win-x64 与 win-arm64，无多余 .pdb）
 dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-x64 -o dist
@@ -212,11 +232,12 @@ Start-Process $wv -ArgumentList 'login','--username','<user>','--remember','--da
 & $wv status --data-dir $data --json | Out-String
 ```
 
-### 5.2 自动化 CI/CD（已扩展至 6 目标全架构矩阵）
-- [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 已覆盖 Windows、Linux 与 macOS 的 x64/ARM64 全量 6 目标（`win-x64`、`win-arm64`、`linux-x64`、`linux-arm64`、`osx-arm64`、`osx-x64`）：
-  - `build-and-test`（`fail-fast: false` 矩阵：`windows-latest` `win-x64` + `windows-11-arm` `win-arm64`）：`Debug`/`Release` 构建、分别运行全部三套测试并汇总退出码与上传各自 TRX、发布单文件自包含 Windows 二进制、校验无多余 `.pdb` 与 PE COFF Machine 头（`0x8664` / `0xAA64`）、将 `win-arm64` 产物命名为 `WorkshopVault-win-arm64.exe`（保持 `win-x64` 为 `WorkshopVault.exe` 兼容既有发版命名）、冒烟测试 `--version`/`--licenses`（含全部合规标记）、生成 `.sha256` 并上传 artifact。
-  - `build-and-test-cli`（`fail-fast: false` 矩阵：`ubuntu-latest` `linux-x64`、`ubuntu-24.04-arm` `linux-arm64`、`macos-latest` 原生 `osx-arm64` + 交叉发布 `osx-x64`）：还原/构建/测试跨平台项目（`WorkshopVault.Cli`、`WorkshopVault.Tests`、`WorkshopVault.Cli.Tests`）、汇总退出码并上传 TRX、在各原生平台冒烟测试 `--version`、`--licenses` 与 `status --json`（校验各自原生 `credentialBackend`）、发布并校验无 `.pdb`、`+x` 与 ELF（`0x3E`/`0xB7`）或 Mach-O（`0x0100000C`/`0x01000007`）二进制架构头，打包 `.tar.gz` + `.sha256` 并上传 artifact（`osx-x64` 通过 `macos-latest` 交叉发布并用 `dotnet dist-cli-cross/WorkshopVault.Cli.dll --version` 验证，规避即将退役的 Intel macOS runner）。
-  - `release`（仅 tag `v*.*.*`，依赖 `build-and-test` 与 `build-and-test-cli` 均通过）：校验 tag 版本等于 `Directory.Build.props` `<Version>`、下载并核验全部 6 组共 12 个文件及全部 6 个 `sha256sum -c`，使用 `gh` CLI 创建/幂等更新 GitHub Release。
+### 5.2 自动化 CI/CD（已扩展至 7 目标全平台矩阵，含 Android APK）
+- [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 已覆盖 Windows、Linux、macOS 与 Android 的全量 7 目标（`win-x64`、`win-arm64`、`linux-x64`、`linux-arm64`、`osx-arm64`、`osx-x64`、`android-apk`）：
+  - `build-and-test`（`fail-fast: false` 矩阵：`windows-latest` `win-x64` + `windows-11-arm` `win-arm64`）：`Debug`/`Release` 构建、分别运行全部四套测试（含 `WorkshopVault.Mobile.Tests`）并汇总退出码与上传各自 TRX、发布单文件自包含 Windows 二进制、校验无多余 `.pdb` 与 PE COFF Machine 头（`0x8664` / `0xAA64`）、将 `win-arm64` 产物命名为 `WorkshopVault-win-arm64.exe`（保持 `win-x64` 为 `WorkshopVault.exe` 兼容既有发版命名）、冒烟测试 `--version`/`--licenses`（含全部合规标记）、生成 `.sha256` 并上传 artifact。
+  - `build-and-test-cli`（`fail-fast: false` 矩阵：`ubuntu-latest` `linux-x64`、`ubuntu-24.04-arm` `linux-arm64`、`macos-latest` 原生 `osx-arm64` + 交叉发布 `osx-x64`）：还原/构建/测试跨平台项目（`WorkshopVault.Cli`、`WorkshopVault.Tests`、`WorkshopVault.Cli.Tests`、`WorkshopVault.Mobile.Tests`）、汇总退出码并上传 TRX、在各原生平台冒烟测试 `--version`、`--licenses` 与 `status --json`（校验各自原生 `credentialBackend`）、发布并校验无 `.pdb`、`+x` 与 ELF（`0x3E`/`0xB7`）或 Mach-O（`0x0100000C`/`0x01000007`）二进制架构头，打包 `.tar.gz` + `.sha256` 并上传 artifact（`osx-x64` 通过 `macos-latest` 交叉发布并用 `dotnet dist-cli-cross/WorkshopVault.Cli.dll --version` 验证，规避即将退役的 Intel macOS runner）。
+  - `build-android`（独立作业，`runs-on: ubuntu-latest`）：配置预装 JDK 21（`JAVA_HOME_21_X64`）、安装 `maui-android` 工作负载与 Android SDK 依赖，构建 `src/WorkshopVault.Mobile/WorkshopVault.Mobile.csproj -c Release -f net10.0-android -p:AndroidPackageFormat=apk -p:TreatWarningsAsErrors=true`，确定性提取并校验 APK 归档结构（`AndroidManifest.xml` + `.dex`）复制至 `dist/WorkshopVault-android.apk`、生成 `.sha256` 并上传 `workshopvault-android-apk` artifact。
+  - `release`（仅 tag `v*.*.*`，依赖 `build-and-test`、`build-and-test-cli` 与 `build-android` 均通过）：校验 tag 版本等于 `Directory.Build.props` `<Version>`、下载并核验全部 7 组共 14 个文件及全部 7 个 `sha256sum -c`，使用 `gh` CLI 创建/幂等更新 GitHub Release。
   - 最小权限（顶层 `permissions: {}`）、全部 `checkout` 设置 `persist-credentials: false`、`run:` 块内零 `${{ ... }}` 插值。
 
 ### 5.3 跨平台扩展（已完成代码与构建；真实 Linux/macOS 守护进程实测待 CI/真机）
@@ -244,7 +265,7 @@ Start-Process $wv -ArgumentList 'login','--username','<user>','--remember','--da
 
 ## 7. 2027-01-02 加固里程碑与新一轮交接指南
 
-Round 5 和 Review Rounds 1–4 的全部确认问题均已修复（阶段基线 Windows Release **446 / 446**，Ubuntu 24.04 WSL Linux `.NET 10.0.16` Core **362 / 362**）。随后 2027-01-02 最终只读审查（`r5-review-07`）新检出的 5 项边缘边界问题也已全部收口修复并归档至 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)（详见下方第 7.7 节），当前本机 Windows Release 全套门禁达到 **597 / 597**（Debug/Release 均 0 警告 0 错误）。
+Round 5 和 Review Rounds 1–4 的全部确认问题均已修复（阶段基线 Windows Release **446 / 446**，Ubuntu 24.04 WSL Linux `.NET 10.0.16` Core **362 / 362**）。随后 2027-01-02 最终只读审查（`r5-review-07`）新检出的 5 项边缘边界问题也已全部收口修复并归档至 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)（详见下方第 7.7 节），当前本机 Windows Release 全套门禁达到 **687 / 687**（`568 Core + 79 App + 7 CLI + 33 Mobile`，Debug/Release 均 0 警告 0 错误）。
 
 ### 7.1 已完成的审计、修复与架构减法
 针对 `origin/main..49acec8`（2026-12-29 的 6 个提交）已完成 1 轮多代理全量审计（4 × Helium XHigh + 1 × Neon XHigh 复核，检出 29 项缺陷）及 5 轮独立只读审查与修复迭代，改动已完整合入主工作区 `<workspace>`（`HEAD` 仍为 `49acec8`，**35 个已修改跟踪文件及新增的 `AGENTS.md`、`src/WorkshopVault.Core/UnicodeCaseFolding.cs`**，均未暂存/未提交/未推送；原隔离 worktree `<isolated-worktree>` 未删除）：
@@ -339,12 +360,12 @@ Round 5 和 Review Rounds 1–4 的全部确认问题均已修复（阶段基线
 | **R5F-M02** | MEDIUM | `OutputNaming.cs`、`LegacyDownloader.cs` | **已修复** | `SanitizeSegment` 按 `Rune` 边界限制 `<= 255` UTF-8 字节且 `maxLength` 切片不切裂 UTF-16 代理对；`BuildPartialFileName` 超限时切换 `.wv-legacy-h-{id}-{sha256}.partial`（`<= 111` B）；`LegacyHardeningRegressionTests.cs`（112 项回归覆盖 H02/M02）。 |
 
 #### 下阶段建议优先顺序
-1. **核验 6 目标 GitHub Actions CI 与排查 `015cc82` macOS Run #5 偶发失败**：推送 `main` 后核验 `windows-latest`（`win-x64`）、`windows-11-arm`（`win-arm64`）、`ubuntu-latest`（`linux-x64`）、`ubuntu-24.04-arm`（`linux-arm64`）与 `macos-latest`（`osx-arm64` + 交叉 `osx-x64`）全量结果；同时在认证 `gh` 后检查先前 `015cc82` macOS Run #5（Job `164662046968`）Step 6 的失败日志以排除 macOS 测试抖动（详见 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md) §2）。
-2. **实机 / 实网手工验证**：按第 5.1 节清单使用真实 Steam 账号验证登录态（QR / Guard / DPAPI / 私有物品），并在真机验证原生 macOS APFS/HFS+ Keychain（`security -i`）、Linux `secret-tool`（x64/ARM64）与 Windows ARM64 WPF 桌面渲染。
-3. **后续发版与移动端演进**：上述 CI 与实机核验完成后再打 `v0.1.2` / `v0.2.0` Tag 触发 6 目标 12 资产自动 Release；Android 适配路线见下方第 8.3 节。
+1. **核验 7 目标 GitHub Actions CI 与排查 `015cc82` macOS Run #5 偶发失败**：推送 `main` 后核验 `windows-latest`（`win-x64`）、`windows-11-arm`（`win-arm64`）、`ubuntu-latest`（`linux-x64`）、`ubuntu-24.04-arm`（`linux-arm64`）、`macos-latest`（`osx-arm64` + 交叉 `osx-x64`）与 `build-android`（`android-apk`）全量结果；同时在认证 `gh` 后检查先前 `015cc82` macOS Run #5（Job `164662046968`）Step 6 的失败日志以排除 macOS 测试抖动（详见 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md) §2）。
+2. **实机 / 实网手工验证**：按第 5.1 节清单使用真实 Steam 账号验证登录态（QR / Guard / DPAPI / 私有物品），并在真机验证原生 macOS APFS/HFS+ Keychain（`security -i`）、Linux `secret-tool`（x64/ARM64）、Windows ARM64 WPF 桌面渲染以及 Android 11+ 真机（AndroidKeyStore、SAF 导出与 Material Design 3 渲染）。
+3. **后续发版**：上述 7 目标 CI 与实机核验完成后再打 `v0.1.2` / `v0.2.0` Tag 触发 7 目标 14 资产自动 Release（含 Android `.NET 10 MAUI` Material Design 3 APK，落地明细见下方第 8.3 节）。
 
 #### 新对话快速接续提示（可直接复制使用）
-> 请先阅读 `AGENTS.md`、`docs/HANDOVER.md`（第 7 节）与 `docs/KNOWN_ISSUES.md`。当前工作区已完成 Round 5、Review Rounds 1–4 及 `r5-review-07` 全部 5 项遗留问题修复（`R5F-H01`～`R5F-M02`），并将 CI/Release 矩阵扩展至 6 目标（`win-x64`/`win-arm64`/`linux-x64`/`linux-arm64`/`osx-arm64`/`osx-x64`），本机 Windows Release 测试 **597/597** 全绿（513 Core + 77 App + 7 CLI）。请先核查最新 6 目标 GitHub Actions CI 运行结果（并认证 `gh` 排查 `015cc82` macOS Run #5 日志），再推进实机验证或后续迭代。
+> 请先阅读 `AGENTS.md`、`docs/HANDOVER.md`（第 7、8.3 节）与 `docs/KNOWN_ISSUES.md`。当前工作区已完成 Round 5、Review Rounds 1–4、`r5-review-07` 全部 5 项遗留问题修复（`R5F-H01`～`R5F-M02`）、第 8.3 节 Android `.NET 10 MAUI` Material Design 3 架构落地与复审收口，以及历史版本原始修改时间保留功能（默认开启，CLI `--preserve-timestamps` / `--no-preserve-timestamps` 与桌面/移动端设置开关），并将 CI/Release 矩阵扩展至 7 目标（`win-x64`/`win-arm64`/`linux-x64`/`linux-arm64`/`osx-arm64`/`osx-x64`/`android-apk`），本机 Windows Release 测试 **687/687** 全绿（568 Core + 79 App + 7 CLI + 33 Mobile）。请先核查最新 7 目标 GitHub Actions CI 运行结果（并认证 `gh` 排查 `015cc82` macOS Run #5 日志），再推进实机验证或后续迭代。
 
 #### Windows 提交前行尾复核命令
 ```powershell
@@ -375,26 +396,30 @@ git status --short
 - **CI 与自动 Release 同时产出 Apple Silicon 与 Intel 产物**：
   - `.github/workflows/ci.yml` 的 `build-and-test-cli` 在 `macos-latest`（Apple Silicon ARM64）上原生构建、测试并发布 `workshopvault-cli-osx-arm64.tar.gz`（校验 Mach-O `0x0100000C`），同时在同一作业内交叉发布 `workshopvault-cli-osx-x64.tar.gz`（校验 Mach-O `0x01000007` 与 `dotnet dist-cli-cross/WorkshopVault.Cli.dll --version`），避免依赖即将退役的 Intel macOS runner；
   - `src/WorkshopVault.Core/Engine/LegacyDownloader.cs` 与 `src/WorkshopVault.Core/Auth/PlatformCredentialStores.cs` 均已同时实现 Darwin ARM64（`openat`/`fcntl`/`statfs`）与 Intel x64（`openat`/`fcntl`/`statfs$INODE64`）两套 ABI 分派。
-- **自动 Release 6 目标全齐备**：Tag 发版作业现已同步下载、校验 `sha256sum -c` 并上传全部 6 目标共 12 个资产（`WorkshopVault.exe`、`WorkshopVault-win-arm64.exe`、`workshopvault-cli-{linux-x64,linux-arm64,osx-arm64,osx-x64}.tar.gz` 及各自 `.sha256`）。
+- **自动 Release 7 目标全齐备**：Tag 发版作业现已同步下载、校验 `sha256sum -c` 并上传全部 7 目标共 14 个资产（`WorkshopVault.exe`、`WorkshopVault-win-arm64.exe`、`workshopvault-cli-{linux-x64,linux-arm64,osx-arm64,osx-x64}.tar.gz`、`WorkshopVault-android.apk` 及各自 `.sha256`）。
 
 ### 8.2 ARM64 全平台扩展状态
 | 目标 RID | 现状与底层前提 | 剩余验证项 |
 | --- | --- | --- |
 | **`osx-arm64` / `osx-x64`** | CI 矩阵已配置 `macos-latest` 原生测试与发布 `osx-arm64` 并交叉发布 `osx-x64`（含 Mach-O 架构头校验与 Release 上传）；Darwin ARM64/x64 `openat`/`fcntl`/`statfs` ABI 分派已就绪。 | 推送后核验 GitHub Actions CI 绿灯（含排查 `015cc82` Run #5 偶发失败）及真机 APFS/HFS+ Keychain 实测。 |
-| **`linux-arm64`** | `LegacyDownloader.cs` 已区分 Linux ARM/ARM64 与 x86_64 的 `O_NOFOLLOW`（`0x8000` vs `0x20000`）和 `O_DIRECTORY`（`0x4000` vs `0x10000`）；`ZstdSharp.Port` 为纯 C# 无原生库依赖。CI 矩阵已增补 `ubuntu-24.04-arm` 原生构建、全套 Core/CLI 测试、ELF `0xB7` 校验与 Release 上传。 | 推送后核验 `ubuntu-24.04-arm` CI 绿灯及真机 `secret-tool` 守护进程实测。 |
-| **`win-arm64`** | .NET 10 原生支持 WPF on ARM64；Win32 P/Invoke 均使用标准句柄/结构体，无 x64 偏移假设。CI 矩阵已增补 `windows-11-arm` 原生构建、三套全量测试、单文件发布、PE `0xAA64` 校验、CLI 冒烟与 `WorkshopVault-win-arm64.exe` Release 上传。 | 推送后核验 `windows-11-arm` CI 绿灯及 Windows ARM64 真机 WPF 桌面渲染核验。 |
+| **`linux-arm64`** | `LegacyDownloader.cs` 已区分 Linux ARM/ARM64 与 x86_64 的 `O_NOFOLLOW`（`0x8000` vs `0x20000`）和 `O_DIRECTORY`（`0x4000` vs `0x10000`）；`ZstdSharp.Port` 为纯 C# 无原生库依赖。CI 矩阵已增补 `ubuntu-24.04-arm` 原生构建、全套 Core/CLI/Mobile.Core 测试、ELF `0xB7` 校验与 Release 上传。 | 推送后核验 `ubuntu-24.04-arm` CI 绿灯及真机 `secret-tool` 守护进程实测。 |
+| **`win-arm64`** | .NET 10 原生支持 WPF on ARM64；Win32 P/Invoke 均使用标准句柄/结构体，无 x64 偏移假设。CI 矩阵已增补 `windows-11-arm` 原生构建、四套全量测试、单文件发布、PE `0xAA64` 校验、CLI 冒烟与 `WorkshopVault-win-arm64.exe` Release 上传。 | 推送后核验 `windows-11-arm` CI 绿灯及 Windows ARM64 真机 WPF 桌面渲染核验。 |
 
-### 8.3 Android 平台演进计划
-核心下载与历史引擎（`WorkshopVault.Core`，纯 `net10.0`）可直接复用，但因桌面 UI 基于 Windows 专属 WPF，完整落地 Android 需完成以下 4 项工作：
+### 8.3 Android 平台演进（`.NET 10 MAUI` Material Design 3 已完成代码与核心单测落地）
 
-1. **新建 Android 前端壳层**：
-   - 完整 App 方向：新增 `src/WorkshopVault.Mobile/`（优先 **`.NET MAUI`（`net10.0-android`）** 或 **Avalonia**），复用 `WorkshopVault.Core` 及现有 ViewModel/命令模型；
-   - 轻量命令行方向：可在 Termux / ADB 环境探索 `linux-arm64` / `android-arm64` CLI 构建。
-2. **新增 Android 凭据存储实现（`ICredentialStore`）**：
-   - 当前在 Android 上 `CredentialStoreFactory` 会走 `UnsupportedCredentialStore`（匿名可用、`--remember` Fail-Closed 拒绝明文落盘）；
-   - 新增基于 **Android Keystore**（`EncryptedSharedPreferences` 或 MAUI `SecureStorage`）的 `AndroidKeystoreCredentialStore`，保持与现有跨平台存储一致的 Fail-Closed、CAS 与内存清零约束。
-3. **验证 Android Bionic `libc` 与沙箱行为**：
-   - 核验 `LegacyDownloader.cs` Unix 分支在 Android ARM64 Bionic `libc` 下 `openat`、`flock`、`renameat`、`unlinkat` 及 `/proc/self/fd` 的可用性与权限边界（必要时增加 Android 专属路径与回归测试）。
-4. **适配 Android 11+ Scoped Storage**：
-   - 应用私有目录（`Context.GetExternalFilesDir`）可直接沿用 POSIX 文件流与断点续传；
-   - 导出到公共共享目录（如 `/sdcard/Download`）需通过 SAF（`DocumentFile`）或存储权限做单独适配。
+已完成全部 4 项 Android 架构落地、Review Round 1 全部 6 项复审修复及历史版本原始修改时间保留（默认开启、CLI/GUI/MAUI 可配置，Android 私有目录保留原始 mtime、SAF 导出受系统只读限制使用导出时间），并在本机 Windows Release 全套门禁通过 **687 / 687** 测试（`568 Core + 79 App + 7 CLI + 33 Mobile`）：
+
+1. **Android `.NET 10 MAUI` Material Design 3 客户端与纯 `net10.0` 移动端核心**：
+   - 新增 `src/WorkshopVault.Mobile.Core/`（纯 `net10.0`：`AndroidKeystoreCredentialStore`、`SafExportService`、异步 ViewModels 与内置许可证）与 `tests/WorkshopVault.Mobile.Tests/`（32 项单测），均已纳入主 `WorkshopVault.sln`、`scripts/verify.ps1` 及 Windows/Linux/macOS CI 门禁；
+   - 新增 `src/WorkshopVault.Mobile/`（`net10.0-android`、`UseMaui=true`、`UseMaterial3=true`、`ApplicationId=io.github.zhu555o.workshopvault`，5 页签 M3 底部导航 + 6 页面 + Deep Cobalt Dark/Light 主题）与独立解决方案 `WorkshopVault.Mobile.sln`（避免未安装 `maui-android` 工作负载的桌面/Unix 环境构建失败）。
+2. **Android Keystore 硬件凭据存储（`IPlatformCredentialStore` + Fail-Closed）**：
+   - `WorkshopVault.Core` 新增 `IPlatformCredentialStore` 与线程安全 `CredentialStoreFactory.RegisterPlatformStoreProvider`（未注册或返回 `null` 时一律 Fail-Closed 为 `UnsupportedCredentialStore`）；
+   - `AndroidKeystoreCredentialStore` 与 `AndroidKeystoreCipher` 实现硬件 AES-256-GCM（`[0x01 | iv12 | ct+tag16]`）、AAD 绑定、兄弟锁 `.wv-login.lock`、`LoadStrict()`/CAS、目录与重解析点拒绝及内存清零；`AndroidManifest.xml` 强制禁备份与禁明文流量。
+3. **Android Bionic `libc` 与沙箱路径加固**：
+   - `WorkshopOptions.RegisterAndroidDefaultDataDirectoryProvider` 接入 `Context.FilesDir/WorkshopVault`；
+   - `LegacyDownloader.cs` 修复 32 位 x86/ARM `O_LARGEFILE` 差异，为 Linux/Android 中间祖先引入 `O_PATH`（不泄漏至 macOS）、Android SELinux 锚点回退、`/data/data`→`/data/user/0` 与 `/sdcard`→`/storage/emulated/0` 系统符号链接规范化以及 FUSE 安全 `/proc/self/fd` 双端校验（新增 43 项 `AndroidCoreCompatibilityTests`）。
+4. **Android 11+ Scoped Storage 与 SAF 流式导出**：
+   - 下载先落盘至应用私有目录（`Context.GetExternalFilesDir(DirectoryDownloads)/WorkshopVault`，零外部存储权限），通过 `MainActivity` `ACTION_OPEN_DOCUMENT_TREE` + `AndroidSafDocumentTree` + `SafExportService`（80 KiB 流式复制、逐级拒绝符号链接）导出至共享目录。
+5. **下一步验证项**：
+   - 推送后核验 `.github/workflows/ci.yml` 新增的 `build-android`（`ubuntu-latest` + JDK 21 + `maui-android`）Release APK 编译打包绿灯；
+   - 在真实 Android 11+ 设备上安装 APK 完成端到端实机验证（AndroidKeyStore 登录持久化、Bionic 断点续传、SAF 共享目录导出、深/浅色 M3 渲染）。

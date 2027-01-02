@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:WorkshopVault.Mobile.Core.ViewModels;assembly=WorkshopVault.Mobile.Core"
+             x:Class="WorkshopVault.Mobile.Pages.CollectionPage"
+             x:DataType="vm:MobileMainViewModel"
+             Title="合集批量">
+
+    <Grid RowDefinitions="Auto,*" Padding="16,12,16,0" RowSpacing="12">
+
+        <!-- Collection Header & Batch Action Bar -->
+        <Border Grid.Row="0" Style="{StaticResource M3Card}">
+            <VerticalStackLayout Spacing="10">
+                <Border Style="{StaticResource M3SearchPill}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <Entry Grid.Column="0"
+                               Style="{StaticResource M3MonoEntry}"
+                               Text="{Binding QueryInput, Mode=TwoWay}"
+                               Placeholder="输入合集链接或合集 ID"
+                               ReturnType="Search"
+                               ReturnCommand="{Binding LoadCollectionCommand}" />
+                        <Button Grid.Column="1"
+                                Style="{StaticResource M3FilledButton}"
+                                Text="读取合集"
+                                Command="{Binding LoadCollectionCommand}" />
+                    </Grid>
+                </Border>
+
+                <Label Text="{Binding CollectionSummaryText}"
+                       Style="{StaticResource M3SubtitleLabel}" />
+
+                <FlexLayout Wrap="Wrap" JustifyContent="Start" AlignItems="Center">
+                    <Button Style="{StaticResource M3TextButton}"
+                            Text="全选"
+                            Margin="0,0,6,6"
+                            Command="{Binding SelectAllCollectionCommand}" />
+                    <Button Style="{StaticResource M3TextButton}"
+                            Text="清空"
+                            Margin="0,0,8,6"
+                            Command="{Binding UnselectAllCollectionCommand}" />
+                    <Button Style="{StaticResource M3FilledButton}"
+                            Text="批量下载所选最新版"
+                            Margin="0,0,0,6"
+                            Command="{Binding EnqueueCollectionSelectedCommand}" />
+                </FlexLayout>
+            </VerticalStackLayout>
+        </Border>
+
+        <!-- Checkable Collection Item Cards -->
+        <CollectionView Grid.Row="1"
+                        ItemsSource="{Binding CollectionItems}"
+                        SelectionMode="None">
+
+            <CollectionView.EmptyView>
+                <Border Style="{StaticResource M3CardLow}" VerticalOptions="Start" Margin="0,8">
+                    <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
+                        <Label Text="尚未加载合集" Style="{StaticResource M3TitleLabel}" HorizontalTextAlignment="Center" />
+                        <Label Text="输入 Steam 创意工坊合集链接或数字 ID，可勾选并批量加入下载队列。"
+                               Style="{StaticResource M3SubtitleLabel}"
+                               HorizontalTextAlignment="Center" />
+                    </VerticalStackLayout>
+                </Border>
+            </CollectionView.EmptyView>
+
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="vm:MobileCollectionItemRow">
+                    <Border Style="{StaticResource M3CardHigh}" Margin="0,0,0,10">
+                        <VerticalStackLayout Spacing="8">
+                            <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
+                                <CheckBox Grid.Column="0"
+                                          IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                          VerticalOptions="Center" />
+                                <Label Grid.Column="1"
+                                       Text="{Binding Index, StringFormat='#{0}'}"
+                                       Style="{StaticResource M3MonoLabel}"
+                                       TextColor="{AppThemeBinding Light={StaticResource M3OutlineLight}, Dark={StaticResource M3OutlineDark}}"
+                                       VerticalOptions="Center" />
+                                <Label Grid.Column="2"
+                                       Text="{Binding Title}"
+                                       Style="{StaticResource M3TitleLabel}"
+                                       LineBreakMode="TailTruncation"
+                                       VerticalOptions="Center" />
+                            </Grid>
+
+                            <FlexLayout Wrap="Wrap" JustifyContent="Start" AlignItems="Center">
+                                <Border Style="{StaticResource M3AssistChip}" Margin="0,0,6,6">
+                                    <Label Style="{StaticResource M3MonoLabel}" Text="{Binding ItemId, StringFormat='ID {0}'}" />
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Margin="0,0,6,6">
+                                    <Label FontSize="12" Text="{Binding SizeText}" />
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Margin="0,0,6,6">
+                                    <Label FontSize="12" Text="{Binding UpdatedText}" />
+                                </Border>
+                                <Border Style="{StaticResource M3AssistChip}" Margin="0,0,6,6">
+                                    <Label FontSize="12" Text="{Binding VisibilityText}" />
+                                </Border>
+                            </FlexLayout>
+
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <Border Grid.Column="0" Style="{StaticResource M3CardInset}" Padding="10,6" VerticalOptions="Center">
+                                    <Label Style="{StaticResource M3MonoLabel}"
+                                           Text="{Binding ManifestText, StringFormat='Manifest {0}'}"
+                                           LineBreakMode="TailTruncation" />
+                                </Border>
+                                <Button Grid.Column="1"
+                                        Style="{StaticResource M3TonalButton}"
+                                        Text="查看历史"
+                                        CommandParameter="{Binding .}"
+                                        Clicked="OnInspectItemClicked" />
+                            </Grid>
+                        </VerticalStackLayout>
+                    </Border>
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+
+            <CollectionView.Footer>
+                <BoxView HeightRequest="16" BackgroundColor="Transparent" />
+            </CollectionView.Footer>
+        </CollectionView>
+    </Grid>
+
+</ContentPage>

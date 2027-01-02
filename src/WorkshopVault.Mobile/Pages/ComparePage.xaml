@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:WorkshopVault.Mobile.Core.ViewModels;assembly=WorkshopVault.Mobile.Core"
+             x:Class="WorkshopVault.Mobile.Pages.ComparePage"
+             x:DataType="vm:MobileMainViewModel"
+             Title="版本对比">
+
+    <Grid RowDefinitions="Auto,*" Padding="16,12,16,0" RowSpacing="12">
+
+        <!-- Manifest Picker & Action Card -->
+        <VerticalStackLayout Grid.Row="0" Spacing="10">
+
+            <Border Style="{StaticResource M3ErrorBanner}"
+                    IsVisible="{Binding HasErrorBanner}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <Label Grid.Column="0"
+                           Text="{Binding ErrorBannerText}"
+                           TextColor="{AppThemeBinding Light={StaticResource M3OnErrorContainerLight}, Dark={StaticResource M3OnErrorContainerDark}}"
+                           FontSize="13"
+                           VerticalOptions="Center" />
+                    <Button Grid.Column="1"
+                            Style="{StaticResource M3TextButton}"
+                            Text="关闭"
+                            TextColor="{AppThemeBinding Light={StaticResource M3OnErrorContainerLight}, Dark={StaticResource M3OnErrorContainerDark}}"
+                            Command="{Binding DismissErrorBannerCommand}" />
+                </Grid>
+            </Border>
+
+            <Border Style="{StaticResource M3Card}">
+                <VerticalStackLayout Spacing="10">
+                    <Label Text="选择要对比的两个 Manifest 版本" Style="{StaticResource M3TitleLabel}" />
+
+                    <!-- Base Manifest -->
+                    <Label Text="基准版本 (Base Manifest)" Style="{StaticResource M3CaptionLabel}" />
+                    <Border Style="{StaticResource M3InputContainer}"
+                            IsVisible="{Binding AvailableManifestIds.Count, Converter={StaticResource PositiveIntConverter}}">
+                        <Picker x:Name="BaseManifestPicker"
+                                Title="从已加载历史选择基准 Manifest"
+                                ItemsSource="{Binding AvailableManifestIds}"
+                                SelectedIndexChanged="OnBaseManifestPickerChanged" />
+                    </Border>
+                    <Border Style="{StaticResource M3InputContainer}">
+                        <Entry Style="{StaticResource M3MonoEntry}"
+                               Text="{Binding DiffBaseManifest, Mode=TwoWay}"
+                               Placeholder="输入或选择基准 Manifest ID" />
+                    </Border>
+
+                    <!-- Target Manifest -->
+                    <Label Text="目标版本 (Target Manifest)" Style="{StaticResource M3CaptionLabel}" />
+                    <Border Style="{StaticResource M3InputContainer}"
+                            IsVisible="{Binding AvailableManifestIds.Count, Converter={StaticResource PositiveIntConverter}}">
+                        <Picker x:Name="TargetManifestPicker"
+                                Title="从已加载历史选择目标 Manifest"
+                                ItemsSource="{Binding AvailableManifestIds}"
+                                SelectedIndexChanged="OnTargetManifestPickerChanged" />
+                    </Border>
+                    <Border Style="{StaticResource M3InputContainer}">
+                        <Entry Style="{StaticResource M3MonoEntry}"
+                               Text="{Binding DiffTargetManifest, Mode=TwoWay}"
+                               Placeholder="输入或选择目标 Manifest ID" />
+                    </Border>
+
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <Button Grid.Column="0"
+                                Style="{StaticResource M3OutlinedButton}"
+                                Text="交换"
+                                Command="{Binding SwapDiffManifestsCommand}" />
+                        <Button Grid.Column="1"
+                                Style="{StaticResource M3FilledButton}"
+                                Text="开始差异对比"
+                                Command="{Binding RunDiffCommand}" />
+                    </Grid>
+
+                    <HorizontalStackLayout Spacing="8" IsVisible="{Binding IsDiffBusy}">
+                        <ActivityIndicator IsRunning="{Binding IsDiffBusy}" WidthRequest="18" HeightRequest="18" />
+                        <Label Text="正在拉取 Manifest 并计算文件级差异…" Style="{StaticResource M3SubtitleLabel}" VerticalOptions="Center" />
+                    </HorizontalStackLayout>
+                </VerticalStackLayout>
+            </Border>
+        </VerticalStackLayout>
+
+        <!-- Diff Summary & File List -->
+        <CollectionView Grid.Row="1"
+                        ItemsSource="{Binding DiffRows}"
+                        SelectionMode="None">
+
+            <CollectionView.Header>
+                <VerticalStackLayout Spacing="10" Margin="0,0,0,10">
+                    <Border Style="{StaticResource M3CardHigh}">
+                        <VerticalStackLayout Spacing="10">
+                            <Label Text="{Binding DiffSummaryText}" Style="{StaticResource M3SubtitleLabel}" />
+
+                            <FlexLayout Wrap="Wrap"
+                                        JustifyContent="Start"
+                                        AlignItems="Center"
+                                        IsVisible="{Binding HasDiffResults}">
+                                <Border Style="{StaticResource M3SuccessBadge}" Margin="0,0,8,6">
+                                    <Label FontSize="12.5"
+                                           FontAttributes="Bold"
+                                           TextColor="{AppThemeBinding Light={StaticResource M3OnSuccessContainerLight}, Dark={StaticResource M3OnSuccessContainerDark}}"
+                                           Text="{Binding DiffAddedCount, StringFormat='+新增 {0}'}" />
+                                </Border>
+                                <Border Style="{StaticResource M3WarningBadge}" Margin="0,0,8,6">
+                                    <Label FontSize="12.5"
+                                           FontAttributes="Bold"
+                                           TextColor="{AppThemeBinding Light={StaticResource M3OnWarningContainerLight}, Dark={StaticResource M3OnWarningContainerDark}}"
+                                           Text="{Binding DiffModifiedCount, StringFormat='~修改 {0}'}" />
+                                </Border>
+                                <Border Style="{StaticResource M3ErrorBanner}" Padding="9,4" Margin="0,0,8,6">
+                                    <Label FontSize="12.5"
+                                           FontAttributes="Bold"
+                                           TextColor="{AppThemeBinding Light={StaticResource M3OnErrorContainerLight}, Dark={StaticResource M3OnErrorContainerDark}}"
+                                           Text="{Binding DiffRemovedCount, StringFormat='-删除 {0}'}" />
+                                </Border>
+                                <Border Style="{StaticResource M3TonalBadge}" Margin="0,0,8,6">
+                                    <Label FontSize="12.5"
+                                           FontAttributes="Bold"
+                                           TextColor="{AppThemeBinding Light={StaticResource M3OnPrimaryContainerLight}, Dark={StaticResource M3OnPrimaryContainerDark}}"
+                                           Text="{Binding DiffEstimatedBytesText, StringFormat='预估下载 {0}'}" />
+                                </Border>
+                            </FlexLayout>
+
+                            <Border Style="{StaticResource M3InputContainer}"
+                                    IsVisible="{Binding HasDiffResults}">
+                                <Entry Text="{Binding DiffFilterText, Mode=TwoWay}"
+                                       Placeholder="按路径或变更类型筛选差异文件…" />
+                            </Border>
+                        </VerticalStackLayout>
+                    </Border>
+                </VerticalStackLayout>
+            </CollectionView.Header>
+
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="vm:MobileDiffFileRow">
+                    <Border Style="{StaticResource M3CardLow}" Padding="14,10" Margin="0,0,0,8">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                            <Border Grid.Column="0" Style="{StaticResource M3TonalBadge}" VerticalOptions="Center">
+                                <Label Text="{Binding KindBadge}"
+                                       FontSize="11.5"
+                                       FontAttributes="Bold"
+                                       TextColor="{AppThemeBinding Light={StaticResource M3OnPrimaryContainerLight}, Dark={StaticResource M3OnPrimaryContainerDark}}" />
+                            </Border>
+                            <Label Grid.Column="1"
+                                   Text="{Binding RelativePath}"
+                                   Style="{StaticResource M3MonoLabel}"
+                                   LineBreakMode="CharacterWrap"
+                                   VerticalOptions="Center" />
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+
+            <CollectionView.Footer>
+                <BoxView HeightRequest="16" BackgroundColor="Transparent" />
+            </CollectionView.Footer>
+        </CollectionView>
+    </Grid>
+
+</ContentPage>

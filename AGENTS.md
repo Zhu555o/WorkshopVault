@@ -1,22 +1,25 @@
 # WorkshopVault 项目导航（AGENTS.md）
 
-面向全 Steam 创意工坊的历史版本浏览、差异对比与高速下载工具（`.NET 10` / `SteamKit2 3.5.0`），同时提供 Windows WPF 桌面端与跨平台无头 CLI。本文件独立自包含，中文工作流优先使用中文沟通与编写规则。
+面向全 Steam 创意工坊的历史版本浏览、差异对比与高速下载工具（`.NET 10` / `SteamKit2 3.5.0`），同时提供 Windows WPF 桌面端、跨平台无头 CLI 与 Android `.NET 10 MAUI` Material Design 3 移动端。本文件独立自包含，中文工作流优先使用中文沟通与编写规则。
 
 ## 目录导航
 
 | 路径 | 职责 |
 | :--- | :--- |
-| `src/WorkshopVault.Core/` | 纯 `net10.0` 核心库：Steam 会话、CM/CDN 调度、历史索引、`Auth/`（跨平台凭据）、`Engine/`（Depot 与旧版 UGC 下载） |
+| `src/WorkshopVault.Core/` | 纯 `net10.0` 核心库：Steam 会话、CM/CDN 调度、历史索引、`Auth/`（跨平台凭据与 `IPlatformCredentialStore` 钩子）、`Engine/`（Depot 与旧版 UGC 下载） |
 | `src/WorkshopVault.App/` | `net10.0-windows` 单文件 `WinExe`：WPF（Material Design 3）+ CLI 双模式宿主 |
 | `src/WorkshopVault.Cli/` | 跨平台无头 `net10.0` CLI 入口（Linux / macOS / Windows，拒绝 `--gui` 并返回退出码 `2`） |
-| `tests/` | 三个测试套件：`WorkshopVault.Tests`（Core）、`WorkshopVault.App.Tests`、`WorkshopVault.Cli.Tests` |
-| `notices/` & `LICENSE` | `MITNC-1.1` 与上游许可声明，编译期作为 `EmbeddedResource` 嵌入产物供 `--licenses` 输出 |
+| `src/WorkshopVault.Mobile.Core/` | 纯 `net10.0` 移动端共享核心：`AndroidKeystoreCredentialStore`、`SafExportService`、异步 ViewModels 与内置许可证提供器 |
+| `src/WorkshopVault.Mobile/` | Android `.NET 10 MAUI`（`net10.0-android`、`UseMaterial3=true`）客户端与 AndroidKeyStore/SAF 平台桥接（独立于 `WorkshopVault.Mobile.sln`） |
+| `tests/` | 四个测试套件：`WorkshopVault.Tests`（Core）、`WorkshopVault.App.Tests`、`WorkshopVault.Cli.Tests`、`WorkshopVault.Mobile.Tests` |
+| `notices/` & `LICENSE` | `MITNC-1.1` 与上游许可声明，编译期作为 `EmbeddedResource` 嵌入产物供 `--licenses` 及移动端许可证页输出 |
 | `scripts/verify.ps1` | 仓内一键验收脚本（清代理、Debug/Release 零警告构建、全量测试、CLI 合规冒烟、YAML 重复键与 `git diff --check`） |
 | `docs/` | 架构不变量、工程交接与审计台账（按需阅读，见下方路由表） |
 
 ## 隐性架构边界（源码浏览不易发现）
 
-- **跨项目源码共享**：`WorkshopVault.Cli.csproj` 通过 `<Compile Include>` 直接链接 `WorkshopVault.App` 下的 `Cli/`、`Services/`、`Settings/`。这三个目录保持纯 `net10.0` 兼容，引入 WPF 或 Windows 专属 API 会破坏跨平台 CLI 构建。
+- **跨项目源码共享**：`WorkshopVault.Cli.csproj` 与 `WorkshopVault.Mobile.Core.csproj` 均通过 `<Compile Include>` 直接链接 `WorkshopVault.App` 下的纯 `net10.0` 源码（`Cli/`、`Services/`、`Settings/`）。这三个目录保持纯 `net10.0` 兼容，引入 WPF 或 Windows 专属 API 会破坏跨平台 CLI 与移动端核心构建。
+- **主/移动端解决方案分离**：`WorkshopVault.Mobile.Core` 与 `WorkshopVault.Mobile.Tests` 收录于 `WorkshopVault.sln` 随全平台门禁一起构建测试；`WorkshopVault.Mobile.csproj`（`net10.0-android`）仅收录于 `WorkshopVault.Mobile.sln`，避免未安装 `maui-android` 工作负载的桌面/Linux/macOS 构建失败。
 - **WinExe 退出码行为**：`WorkshopVault.exe` 是 Windows GUI 子系统程序，在 PowerShell 管道中会折叠非零退出码为 `1`；冒烟校验使用 `Start-Process -Wait -PassThru` 或直接测 `WorkshopVault.Cli`。
 - **数据目录与设置分离**：`settings.json` 固定位于各平台默认数据目录；`--data-dir` 仅隔离缓存、历史与凭据作用域。
 - **行尾与环回测试环境**：文本行尾由 `.gitattributes` 自动规范；本地环回 HTTP 测试受代理环境变量影响，运行测试前先清除当前会话的 `http_proxy`/`https_proxy`/`HTTP_PROXY`/`HTTPS_PROXY`。
@@ -42,7 +45,7 @@
 # 一键全量验收（推荐；清代理、Debug/Release 零警告构建、全量测试、CLI 合规冒烟、YAML 重复键、git diff --check）
 pwsh -NoProfile -File scripts/verify.ps1
 
-# 手动分步命令（Windows 全套；Linux/macOS 将目标替换为 WorkshopVault.Cli 与 Core/Cli 测试项目）
+# 手动分步命令（Windows 全套；Linux/macOS 将目标替换为 WorkshopVault.Cli 与 Core/Cli/Mobile 测试项目）
 dotnet build WorkshopVault.sln -c Debug -m:1 -nodeReuse:false -p:TreatWarningsAsErrors=true
 dotnet build WorkshopVault.sln -c Release -m:1 -nodeReuse:false -p:TreatWarningsAsErrors=true
 
@@ -50,12 +53,16 @@ Remove-Item Env:http_proxy, Env:https_proxy, Env:HTTP_PROXY, Env:HTTPS_PROXY -Er
 dotnet test tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release --no-build
 dotnet test tests/WorkshopVault.App.Tests/WorkshopVault.App.Tests.csproj -c Release --no-build
 dotnet test tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release --no-build
+dotnet test tests/WorkshopVault.Mobile.Tests/WorkshopVault.Mobile.Tests.csproj -c Release --no-build
 
 # 发布 Windows 单文件自包含产物（dist/WorkshopVault.exe，无 .pdb）
 dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-x64 -o dist
 
-# 发布跨平台无头 CLI（框架依赖；RID 可选 linux-x64 / osx-arm64）
+# 发布跨平台无头 CLI（框架依赖；RID 可选 linux-x64 / linux-arm64 / osx-arm64 / osx-x64）
 dotnet publish src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release -r linux-x64 --no-self-contained -p:DebugType=none -p:DebugSymbols=false -o dist-cli
+
+# 构建 Android .NET 10 MAUI Release APK（需已安装 maui-android 工作负载与 JDK 21）
+dotnet build src/WorkshopVault.Mobile/WorkshopVault.Mobile.csproj -c Release -f net10.0-android -p:AndroidPackageFormat=apk -p:TreatWarningsAsErrors=true
 ```
 
 ## 按需文档路由（修改对应模块前先读）

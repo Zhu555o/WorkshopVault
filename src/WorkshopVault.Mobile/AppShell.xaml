@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<Shell xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+       xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+       xmlns:pages="clr-namespace:WorkshopVault.Mobile.Pages"
+       x:Class="WorkshopVault.Mobile.AppShell"
+       Title="WorkshopVault"
+       FlyoutBehavior="Disabled">
+
+    <TabBar>
+        <Tab Title="历史" Icon="tab_history.png" Route="history">
+            <ShellContent Title="历史版本"
+                          Route="HistoryPage"
+                          ContentTemplate="{DataTemplate pages:HistoryPage}" />
+        </Tab>
+
+        <Tab Title="对比" Icon="tab_compare.png" Route="compare">
+            <ShellContent Title="版本对比"
+                          Route="ComparePage"
+                          ContentTemplate="{DataTemplate pages:ComparePage}" />
+        </Tab>
+
+        <Tab Title="合集" Icon="tab_collection.png" Route="collection">
+            <ShellContent Title="合集批量"
+                          Route="CollectionPage"
+                          ContentTemplate="{DataTemplate pages:CollectionPage}" />
+        </Tab>
+
+        <Tab Title="队列" Icon="tab_queue.png" Route="queue">
+            <ShellContent Title="下载队列"
+                          Route="QueuePage"
+                          ContentTemplate="{DataTemplate pages:QueuePage}" />
+        </Tab>
+
+        <Tab Title="设置" Icon="tab_settings.png" Route="settings">
+            <ShellContent Title="设置与关于"
+                          Route="SettingsPage"
+                          ContentTemplate="{DataTemplate pages:SettingsPage}" />
+        </Tab>
+    </TabBar>
+
+</Shell>

@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>WorkshopVault.Mobile.Core</AssemblyName>
+    <RootNamespace>WorkshopVault.Mobile.Core</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <Product>WorkshopVault Mobile Core</Product>
+    <Description>Pure net10.0 mobile core library for WorkshopVault Android (Keystore auth, SAF export, async ViewModels, bundled licenses).</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="System.IO" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\WorkshopVault.Core\WorkshopVault.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="QRCoder" Version="1.9.0" />
+  </ItemGroup>
+
+  <!-- Reuse pure net10.0 services and settings from WorkshopVault.App without WPF dependencies. -->
+  <ItemGroup>
+    <Compile Include="..\WorkshopVault.App\Services\Format.cs" Link="Services\Format.cs" />
+    <Compile Include="..\WorkshopVault.App\Services\QrAndLicenses.cs" Link="Services\QrAndLicenses.cs" />
+    <Compile Include="..\WorkshopVault.App\Services\WorkshopBackend.cs" Link="Services\WorkshopBackend.cs" />
+    <Compile Include="..\WorkshopVault.App\Settings\AppSettings.cs" Link="Settings\AppSettings.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\LICENSE" LogicalName="WorkshopVault.Notices.LICENSE.txt" Link="Notices\LICENSE.txt" />
+    <EmbeddedResource Include="..\..\notices\*.txt" LogicalName="WorkshopVault.Notices.%(Filename)%(Extension)" Link="Notices\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="WorkshopVault.Mobile.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -2,16 +2,16 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [Engineering Handover (`docs/HANDOVER.md`)](docs/HANDOVER.md) | [Known Issues (`docs/KNOWN_ISSUES.md`)](docs/KNOWN_ISSUES.md) | [Audit Log (`docs/AUDIT_LOG.md`)](docs/AUDIT_LOG.md)
 
-A standalone Windows Steam Workshop historical version browser, manifest diff viewer, and downloader built as a single dual-mode `.NET 10` executable (`WorkshopVault.exe`) — featuring a pure-WPF **Material Design 3** dark tonal desktop GUI and a scriptable CLI. Extracted and generalized from the RimArcho Steam Connector (RSC) download engine.
+A standalone Steam Workshop historical version browser, manifest diff viewer, and downloader built on `.NET 10` — featuring a single-file dual-mode Windows executable (`WorkshopVault.exe`, pure-WPF **Material Design 3** desktop GUI + CLI), a cross-platform headless CLI (`WorkshopVault.Cli`), and a **.NET 10 MAUI Material Design 3** Android client (`WorkshopVault.Mobile`). Extracted and generalized from the RimArcho Steam Connector (RSC) download engine.
 
 > [!WARNING]
 > **AI-Generated Content Notice (AI 创作警告)**
 >
 > Substantial portions of this repository — including the generalized SteamKit2 engine refactoring, authentication/session state machine, WPF Material Design 3 desktop UI, CLI, automated test suite, and documentation — were authored and reviewed with AI assistance (**Antigravity** / Gemini multi-agent swarm and **Codex** / GPT-6.3-Astra) under human direction.
 >
-> - All seven [Round 5 fixes](docs/HANDOVER.md#72-round-5) (R5-H01 through R5-L03) and all confirmed findings from [Review Round 1](docs/HANDOVER.md#73-review-round-1), [Round 2](docs/HANDOVER.md#74-review-round-2), [Round 3](docs/HANDOVER.md#75-review-round-3), and [Round 4](docs/HANDOVER.md#76-review-round-4) are fixed (archived in [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md)). All local gates passed on 2027-01-02; five open deferred boundary findings from the final read-only audit (`r5-review-07`) are tracked separately in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
-> - Windows Release passed **446/446** offline tests (362 Core + 77 App + 7 CLI). Ubuntu 24.04 under WSL passed **362/362** Core tests using the Release assembly and Linux .NET 10.0.16. Platform-specific checks run only on their target OS. Earlier checks covered desktop layouts with synthetic data and **anonymous live E2E tests** against the Steam Workshop (covering Harmony history/search/diff/delta-reuse download/verify, 100+ item collections, batch downloads, and legacy `file_url` UGC downloads).
-> - **Authenticated live end-to-end validation (real Steam accounts, Steam Guard, DPAPI persistence, and private/friends-only items) as well as native APFS and live Linux/macOS keyring tests still require manual runs on real hosts.**
+> - All seven [Round 5 fixes](docs/HANDOVER.md#72-round-5) (R5-H01 through R5-L03), all confirmed findings from [Review Rounds 1–4](docs/HANDOVER.md#73-review-round-1), and all five `r5-review-07` boundary findings (`R5F-H01`–`R5F-M02`) are fixed and archived in [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md).
+> - Windows Release passed **687/687** offline tests (568 Core + 79 App + 7 CLI + 33 Mobile.Core). Earlier checks covered desktop layouts with synthetic data and **anonymous live E2E tests** against the Steam Workshop (covering Harmony history/search/diff/delta-reuse download/verify, 100+ item collections, batch downloads, and legacy `file_url` UGC downloads).
+> - **Authenticated live end-to-end validation (real Steam accounts, Steam Guard, DPAPI persistence, and private/friends-only items), native APFS / live Linux & macOS keyring tests, and real Android 11+ device verification (AndroidKeyStore, SAF export, M3 rendering) still require manual runs on real hosts.**
 > - Please review the source code, verify release SHA-256 checksums, and use Steam account credentials and downloaded artifacts at your own discretion.
 
 ## Features
@@ -21,7 +21,9 @@ A standalone Windows Steam Workshop historical version browser, manifest diff vi
 - **Full change history & strict manifest pinning**: Paginated `GetChangeHistory` with a local SHA-256-sealed history cache (`<data-dir>/history`), BBCode stripping, instant search, JSON export, and strict `manifest_id` pinning (never silently falls back to `latest`).
 - Manifest requests, depot keys, CDN tokens and downloads share one Steam connection. A retired session cannot send its requests over a replacement connection.
 - **Manifest diff**: Compare any two historical manifests with Added / Modified / Removed counts, estimated incremental download size, and filterable file paths.
-- **Cross-platform headless CLI (experimental)**: In addition to the Windows dual-mode `WorkshopVault.exe`, `src/WorkshopVault.Cli/` builds a WPF-free `net10.0` CLI (`WorkshopVault.Cli`) targeting Windows (DPAPI), Linux (Secret Service via `secret-tool`), and macOS (Keychain via `/usr/bin/security`), built and smoke-tested on Linux/macOS via GitHub Actions CI. Live Linux/macOS daemon tests are still pending real hosts.
+- **Cross-platform headless CLI**: In addition to the Windows dual-mode `WorkshopVault.exe` (`win-x64` / `win-arm64`), `src/WorkshopVault.Cli/` builds a WPF-free `net10.0` CLI (`WorkshopVault.Cli`) targeting Windows (DPAPI), Linux (`linux-x64` / `linux-arm64`, Secret Service via `secret-tool`), and macOS (`osx-arm64` / `osx-x64`, Keychain via `/usr/bin/security`).
+- **Revision modification timestamps preserved by default**: Downloaded files, `.workshopvault-meta.json`, and item subdirectories preserve the Workshop revision timestamp (Depot: revision `UpdatedAt` with `DepotManifest.CreationTime` UTC fallback; Legacy `file_url`: HTTP `Last-Modified` with `TimeUpdated` fallback) using handle-based, symlink-safe writes. Enabled by default and configurable via Settings or CLI `--preserve-timestamps` / `--no-preserve-timestamps`. On Android, app-private downloads preserve original revision timestamps while SAF shared-folder exports use the export time due to Android's read-only `COLUMN_LAST_MODIFIED`.
+- **Android `.NET 10 MAUI` Material Design 3 client**: `src/WorkshopVault.Mobile/` (`WorkshopVault.Mobile.sln`, `net10.0-android`, `UseMaterial3=true`) and its pure-`net10.0` shared core `src/WorkshopVault.Mobile.Core/` deliver 5-tab Material Design 3 mobile navigation (History, Diff, Collections, Queue, Settings & About), hardware-backed Android Keystore (AES-256-GCM) fail-closed credential storage, Android 11+ Scoped Storage app-private downloads, and Storage Access Framework (SAF) shared-folder export with zero external storage permissions.
 - **Anonymous & authenticated Steam sessions**: Anonymous by default; optional QR code login or username/password + Steam Guard (Email, TOTP, mobile confirmation) persisted via native OS credential stores (Windows DPAPI `CurrentUser` / Linux Secret Service / macOS Keychain; fail-closed if unavailable). Authenticated sessions work across **all** operations (`details`, `collection`, `history`, `compare`, `download`, `verify`) and never silently downgrade to anonymous on disconnect.
 - With `login --remember`, the backend checks storage before requesting a password or QR approval. An unreadable record blocks replacement. Use `logout` to remove it explicitly.
   - **Windows** checks that linked DPAPI directories are accessible. Logout reports an error if the path is inaccessible, a directory or a reparse point. Only confirmed absence counts as an empty store.
@@ -34,7 +36,7 @@ A standalone Windows Steam Workshop historical version browser, manifest diff vi
 
 ## Download
 
-Grab the latest Windows single-file self-contained `win-x64` binary (`WorkshopVault.exe` + `.sha256`) and cross-platform framework-dependent CLI archives (`workshopvault-cli-linux-x64.tar.gz`, `workshopvault-cli-osx-arm64.tar.gz` + `.sha256`, requiring the .NET 10 runtime) from [**GitHub Releases**](https://github.com/Zhu555o/WorkshopVault/releases).
+Grab the latest Windows single-file self-contained binaries (`WorkshopVault.exe`, `WorkshopVault-win-arm64.exe` + `.sha256`), cross-platform framework-dependent CLI archives (`workshopvault-cli-{linux-x64,linux-arm64,osx-arm64,osx-x64}.tar.gz` + `.sha256`, requiring the .NET 10 runtime), and the Android Material Design 3 APK (`WorkshopVault-android.apk` + `.sha256`) from [**GitHub Releases**](https://github.com/Zhu555o/WorkshopVault/releases).
 
 ## Desktop GUI
 
@@ -85,7 +87,7 @@ WorkshopVault.exe search 2009463077 "1.6" --from 2025-01-01
 # Download latest or pinned revision
 WorkshopVault.exe download 2009463077 --latest --out D:\Mods
 WorkshopVault.exe download 2009463077 --manifest 1234567890123456789 --template "{appid}/{id}-{title}-{manifest}" --basis D:\ExistingMod
-WorkshopVault.exe download 2009463077 --index 2 --ndjson
+WorkshopVault.exe download 2009463077 --index 2 --no-preserve-timestamps --ndjson
 
 # Diff, verify, collections
 WorkshopVault.exe compare 2009463077 --base 1111111111111111111 --target 2222222222222222222 --max-paths 200
@@ -118,23 +120,28 @@ Use the **.NET 10 SDK** on Windows, Linux or macOS for the headless CLI and Core
 dotnet build src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release
 dotnet test tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release
 dotnet test tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release
+dotnet test tests/WorkshopVault.Mobile.Tests/WorkshopVault.Mobile.Tests.csproj -c Release
 ```
 
 ```powershell
-# Build and test all 446 cases (362 Core + 77 App + 7 CLI)
-dotnet build WorkshopVault.sln -c Debug -m:1 -nodeReuse:false
-dotnet build WorkshopVault.sln -c Release -m:1 -nodeReuse:false
+# Build and test all 687 cases (568 Core + 79 App + 7 CLI + 33 Mobile)
+dotnet build WorkshopVault.sln -c Debug -m:1 -nodeReuse:false -p:TreatWarningsAsErrors=true
+dotnet build WorkshopVault.sln -c Release -m:1 -nodeReuse:false -p:TreatWarningsAsErrors=true
 Remove-Item Env:http_proxy, Env:https_proxy, Env:HTTP_PROXY, Env:HTTPS_PROXY -ErrorAction SilentlyContinue
 dotnet test tests/WorkshopVault.Tests/WorkshopVault.Tests.csproj -c Release --no-build
 dotnet test tests/WorkshopVault.App.Tests/WorkshopVault.App.Tests.csproj -c Release --no-build
 dotnet test tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release --no-build
+dotnet test tests/WorkshopVault.Mobile.Tests/WorkshopVault.Mobile.Tests.csproj -c Release --no-build
 
-# Single-file self-contained Release executable -> dist\WorkshopVault.exe
+# Single-file self-contained Release executable -> dist\WorkshopVault.exe (also supports -r win-arm64)
 dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-x64 -o dist
 
-# Cross-platform headless CLI (framework-dependent)
+# Cross-platform headless CLI (framework-dependent; also supports linux-arm64 / osx-x64)
 dotnet publish src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release -r linux-x64 --no-self-contained
 dotnet publish src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release -r osx-arm64 --no-self-contained
+
+# Android .NET 10 MAUI Material Design 3 Release APK (requires maui-android workload + JDK 21; see WorkshopVault.Mobile.sln)
+dotnet build src/WorkshopVault.Mobile/WorkshopVault.Mobile.csproj -c Release -f net10.0-android -p:AndroidPackageFormat=apk -p:TreatWarningsAsErrors=true
 ```
 
 See [docs/HANDOVER.md](docs/HANDOVER.md) for architecture details, concurrency invariants, offline publish tips, and maintenance guidance.

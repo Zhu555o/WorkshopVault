@@ -1,0 +1,52 @@
+
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72D-47B6-A68D-7590B98EB39B}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WorkshopVault.Core", "src\WorkshopVault.Core\WorkshopVault.Core.csproj", "{799ABBFF-FF5E-4B25-962E-864F348B9257}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WorkshopVault.Mobile.Core", "src\WorkshopVault.Mobile.Core\WorkshopVault.Mobile.Core.csproj", "{2A7C6E4B-58F2-4D9E-A3D1-7C1E9B45F201}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WorkshopVault.Mobile", "src\WorkshopVault.Mobile\WorkshopVault.Mobile.csproj", "{6F3B91D4-8C2A-4E1F-9B05-4D82A7E1C302}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0AB3BF05-4346-4AA6-1389-037BE0695223}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WorkshopVault.Mobile.Tests", "tests\WorkshopVault.Mobile.Tests\WorkshopVault.Mobile.Tests.csproj", "{9C4E12A8-3B7D-46F0-8E24-5A61C9D3B403}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{799ABBFF-FF5E-4B25-962E-864F348B9257}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{799ABBFF-FF5E-4B25-962E-864F348B9257}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{799ABBFF-FF5E-4B25-962E-864F348B9257}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{799ABBFF-FF5E-4B25-962E-864F348B9257}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2A7C6E4B-58F2-4D9E-A3D1-7C1E9B45F201}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2A7C6E4B-58F2-4D9E-A3D1-7C1E9B45F201}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2A7C6E4B-58F2-4D9E-A3D1-7C1E9B45F201}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2A7C6E4B-58F2-4D9E-A3D1-7C1E9B45F201}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6F3B91D4-8C2A-4E1F-9B05-4D82A7E1C302}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6F3B91D4-8C2A-4E1F-9B05-4D82A7E1C302}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6F3B91D4-8C2A-4E1F-9B05-4D82A7E1C302}.Debug|Any CPU.Deploy.0 = Debug|Any CPU
+		{6F3B91D4-8C2A-4E1F-9B05-4D82A7E1C302}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6F3B91D4-8C2A-4E1F-9B05-4D82A7E1C302}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6F3B91D4-8C2A-4E1F-9B05-4D82A7E1C302}.Release|Any CPU.Deploy.0 = Release|Any CPU
+		{9C4E12A8-3B7D-46F0-8E24-5A61C9D3B403}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9C4E12A8-3B7D-46F0-8E24-5A61C9D3B403}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9C4E12A8-3B7D-46F0-8E24-5A61C9D3B403}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9C4E12A8-3B7D-46F0-8E24-5A61C9D3B403}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = postSolution
+		{799ABBFF-FF5E-4B25-962E-864F348B9257} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{2A7C6E4B-58F2-4D9E-A3D1-7C1E9B45F201} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{6F3B91D4-8C2A-4E1F-9B05-4D82A7E1C302} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{9C4E12A8-3B7D-46F0-8E24-5A61C9D3B403} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+	EndGlobalSection
+EndGlobal

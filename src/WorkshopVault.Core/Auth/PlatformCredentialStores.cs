@@ -1147,6 +1147,18 @@ public sealed class MacKeychainCredentialStore : ICredentialStore
 }
 
 /// <summary>
+/// Platform-registered credential store contract (e.g. Android Keystore) enabling pure
+/// <c>net10.0</c> Core code to perform Fail-Closed availability checks and strict preflight reads
+/// without referencing platform-specific assemblies.
+/// </summary>
+public interface IPlatformCredentialStore : ICredentialStore
+{
+    string BackendName { get; }
+    bool CheckAvailability(out string? reason);
+    CredentialRecord? LoadStrict();
+}
+
+/// <summary>
 /// Safe fallback for unsupported operating systems: reads report no saved login so anonymous
 /// commands keep working, while saving throws an explicit <see cref="WorkshopErrorKind.PlatformNotSupported"/> error.
 /// </summary>
@@ -1173,18 +1185,56 @@ public static class CredentialStoreFactory
     private const string WindowsBackend = "Windows DPAPI";
     private const string LinuxBackend = "Linux Secret Service (secret-tool)";
     private const string MacBackend = "macOS Keychain";
+    private const string DefaultAndroidBackend = "Android Keystore";
+
+    private sealed record PlatformStoreRegistration(
+        Func<string, string?, IPlatformCredentialStore?> Provider,
+        string? DefaultBackendName);
+
+    private static PlatformStoreRegistration? _platformStoreRegistration;
+
+    /// <summary>
+    /// Registers a platform-specific credential store provider (such as Android Keystore) for
+    /// platforms without a built-in desktop backend. Pass <c>null</c> to clear.
+    /// </summary>
+    public static void RegisterPlatformStoreProvider(
+        Func<string, string?, IPlatformCredentialStore?>? provider,
+        string? defaultBackendName = null)
+    {
+        var normalizedName = string.IsNullOrWhiteSpace(defaultBackendName) ? null : defaultBackendName.Trim();
+        Volatile.Write(
+            ref _platformStoreRegistration,
+            provider == null ? null : new PlatformStoreRegistration(provider, normalizedName));
+    }
 
     public static string DefaultBackendName =>
-        OperatingSystem.IsWindows() ? WindowsBackend
-        : OperatingSystem.IsLinux() ? LinuxBackend
-        : OperatingSystem.IsMacOS() ? MacBackend
-        : "Unsupported";
+        ResolveDefaultBackendName(
+            OperatingSystem.IsWindows(),
+            OperatingSystem.IsLinux(),
+            OperatingSystem.IsMacOS(),
+            OperatingSystem.IsAndroid());
+
+    internal static string ResolveDefaultBackendName(bool isWindows, bool isLinux, bool isMacOs, bool isAndroid)
+    {
+        if (isWindows) return WindowsBackend;
+        if (isAndroid)
+        {
+            var registration = Volatile.Read(ref _platformStoreRegistration);
+            return registration == null
+                ? "Unsupported"
+                : registration.DefaultBackendName ?? DefaultAndroidBackend;
+        }
+        if (isLinux) return LinuxBackend;
+        if (isMacOs) return MacBackend;
+        return Volatile.Read(ref _platformStoreRegistration)?.DefaultBackendName ?? "Unsupported";
+    }
 
     public static string? GetBackendName(ICredentialStore store) => store switch
     {
         DpapiCredentialStore => WindowsBackend,
         SecretServiceCredentialStore => LinuxBackend,
         MacKeychainCredentialStore => MacBackend,
+        IPlatformCredentialStore platform => string.IsNullOrWhiteSpace(platform.BackendName) ? null : platform.BackendName,
         _ => null
     };
 
@@ -1201,7 +1251,8 @@ public static class CredentialStoreFactory
             OperatingSystem.IsMacOS(),
             dataDir,
             credentialFilePath,
-            processRunner: null);
+            processRunner: null,
+            isAndroid: OperatingSystem.IsAndroid());
 
     public static bool CheckDefaultBackendAvailability(string dataDir, out string? reason) =>
         CheckAvailability(CreateDefault(dataDir), out reason);
@@ -1230,6 +1281,7 @@ public static class CredentialStoreFactory
             DpapiCredentialStore windows => windows.LoadStrict(),
             SecretServiceCredentialStore linux => linux.LoadUnlocked(requireAvailable: true),
             MacKeychainCredentialStore mac => mac.LoadStrict(),
+            IPlatformCredentialStore platform => platform.LoadStrict(),
             _ => store.Load()
         };
     }
@@ -1245,6 +1297,8 @@ public static class CredentialStoreFactory
                 return ss.CheckAvailability(out reason);
             case MacKeychainCredentialStore mk:
                 return mk.CheckAvailability(out reason);
+            case IPlatformCredentialStore platform:
+                return platform.CheckAvailability(out reason);
             case UnsupportedCredentialStore u:
                 reason = u.Reason;
                 return false;
@@ -1440,8 +1494,23 @@ public static class CredentialStoreFactory
         ISecretProcessRunner? processRunner = null,
         Func<string, (long Value, int Error)>? macCaseSensitivity = null,
         Func<string, string?>? macLinkTarget = null,
-        Func<string, string?>? macFileSystemType = null)
+        Func<string, string?>? macFileSystemType = null,
+        bool isAndroid = false,
+        Func<string, string?, IPlatformCredentialStore?>? androidProvider = null)
     {
+        if (isAndroid)
+        {
+            var provider = androidProvider ?? Volatile.Read(ref _platformStoreRegistration)?.Provider;
+            if (provider != null)
+            {
+                var store = provider(dataDir, credentialFilePath);
+                if (store != null) return store;
+            }
+
+            return new UnsupportedCredentialStore(
+                "Saved Steam login storage on Android requires an Android Keystore credential provider to be registered. Sign in without --remember.");
+        }
+
         var resolvedPath = !string.IsNullOrWhiteSpace(credentialFilePath)
             ? credentialFilePath
             : Path.Combine(dataDir, "accounts", "steam-login-v1.dpapi");
