@@ -129,7 +129,7 @@ WorkshopVault.exe collection https://steamcommunity.com/sharedfiles/filedetails/
 
 ### One-Command Verification
 
-Run [`scripts/verify.ps1`](scripts/verify.ps1) to clear proxy variables, build `Debug` and `Release` with warnings as errors, run all test suites, execute CLI compliance smoke tests (`--version`, `--licenses`, `--gui`), validate [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for duplicate YAML keys, and run `git diff --check`:
+Run [`scripts/verify.ps1`](scripts/verify.ps1) to clear proxy variables, build `Debug` and `Release` with warnings as errors, run all test suites, execute CLI compliance smoke tests (`--version`, `--licenses`, `--gui`), validate [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for duplicate YAML keys, run `git diff --check`, and verify repository Markdown relative links and English-doc purity:
 
 ```powershell
 pwsh -NoProfile -File scripts/verify.ps1

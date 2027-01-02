@@ -43,9 +43,9 @@
    - 真实旧版 UGC（如 Portal 2 `68459208`、Skyrim `7375`）同时带非零 `hcontent_file` 与 `file_url`。`WorkshopItemDetails.IsLegacyUgc` 必须校验 `!IsCollection && !string.IsNullOrWhiteSpace(FileUrl) && (!HasDepotManifest || FileUrlMatchesHandle(HContentFile))`（有句柄时仅对 HTTPS URL 按路径段精确匹配 `/ugc/{handle}/`）。
    - `TryValidateLegacyDownload` 仅允许未钉死或匹配 `HContentFile` 的请求走 `LegacyDownloader`，不匹配的历史 `manifest_id` 抛出 `PurgedOrUnavailableManifest`；`CompareManifestsAsync` 与 `VerifyRevisionAsync` 同步拒绝 `details.IsLegacyUgc`；GUI 历史无句柄行不得回退最新版。
 3. **目录归属、锁机制与路径安全**：
-   - 逐级拒绝符号链接与重解析点（macOS 仅规范化指向 `/private` 的 `/var`、`/tmp`、`/etc` 系统别名）。
+   - 逐级拒绝符号链接与重解析点（macOS 仅规范化指向 `/private` 的 `/var`、`/tmp`、`/etc` 系统别名；测试自定义路径前缀探针须双向规范化 `/var`、`/tmp`、`/etc` 与 `/private/...` 别名）。
    - Windows 从卷根到目标目录逐级以 `FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES`（`0x81`）、`FileShare.ReadWrite` 和 `OpenReparsePoint | BackupSemantics` 打开并保持目录句柄，阻止建锁/暂存前改名，发布时按文件句柄重命名。
-   - Unix 逐段 `openat` + `O_NOFOLLOW` 和协作式 `flock`，在 `renameat` 前经 Linux `/proc/self/fd` 或 macOS `F_GETPATH` 复核路径绑定，不依赖 libc `struct stat` 布局（要求输出目录受可信用户控制）；`Publish` 在 `renameat` 成功后立即调用 `flock(LOCK_UN)` 解锁共享内核打开文件描述，防止并发 `fork()` 子进程在 `execve()` 前短暂继承持有 `LOCK_EX` 导致发布后立即可读失败。
+   - Unix 逐段 `openat` + `O_NOFOLLOW` 和协作式 `flock`，在 `renameat` 前经 Linux `/proc/self/fd` 或 macOS `F_GETPATH` 复核路径绑定，不依赖 libc `struct stat` 布局（要求输出目录受可信用户控制）；`Publish` 在 `renameat` 成功后必须立即显式调用 `flock(fd, LOCK_UN)`（`operation = 8`）解锁共享内核打开文件描述，防止同进程并行 `Process.Start()`/`fork()` 子进程在 `execve()` 前短暂继承持有 `LOCK_EX` 导致调用方立即读取时报 `being used by another process`。
    - 非续传独占新建随机 `.wv-legacy-<id>-<guid>.tmp`，不获取共享锁或改动已有断点；续传持有常驻空文件 `.partial.lock`（共享冲突最多重试 100 次，Windows 拒绝访问最多 3 次，间隔 50 ms，支持取消）。
 4. **保留内部文件名保护与 UTF-8 255 字节控制名有界化**：
    - `OutputNaming.IsReservedInternalFileName` 经 `UnicodeCaseFolding.FoldForReservedNameComparison` 仅对比较键执行 NFKD、剔除 Apple HFS+ `UCStringCompareData.h`/`FastUnicodeCompare` 可忽略码位（`U+200C..200F`、`U+202A..202E`、`U+206A..206F`、`U+FEFF`）、C0/C1 控制字符、Unicode 17.0 `Default_Ignorable_Code_Point` 及 `Format`/`Control` 类别、Unicode 17.0 C+F 完整折叠与 NFC；拦截 `.workshopvault-meta.json`、`.wv-` 前缀以及剔除后为空/`.`/`..` 的名称并改用 `item-{publishedFileId}.bin`，同时保留普通文件名原拼写。
@@ -122,8 +122,23 @@
    - `AndroidManifest.xml` 强制 `android:allowBackup="false"`、`android:fullBackupContent="false"`、`android:dataExtractionRules="@xml/data_extraction_rules"` 与 `android:usesCleartextTraffic="false"`，阻断云端/ADB 备份与明文 HTTP 流量。
 3. **Android 11+ Scoped Storage 与 `SafExportService` 流式导出**：
    - 下载与断点续传始终先落盘至应用私有目录（`Context.GetExternalFilesDir(DirectoryDownloads)/WorkshopVault`），无需申请任何外部存储权限，保留 POSIX 增量 Chunk 复用与 SHA-1 校验能力。
-   - 导出至公共共享目录通过系统 SAF（`ACTION_OPEN_DOCUMENT_TREE` + Android 内置 `Android.Provider.DocumentsContract`，零外部 AndroidX 依赖）执行；`SafExportService.ExportDirectoryAsync` 使用 80 KiB 缓冲流式复制、逐级拒绝符号链接/重解析点并在打开句柄后复核属性，响应取消令牌；`AndroidSafDocumentTree.OpenWriteFile` 固定向 `DocumentsContract.CreateDocument(resolver, _documentUri, "application/octet-stream", name)` 传入通用二进制 MIME，防止 Android `ExternalStorageProvider` 为导出 Mod 文件追加 `.txt` 等额外扩展名。注：应用私有目录保留历史版本的原始修改时间，而经 SAF 导出至共享目录的文件受 Android `DocumentsContract.Document.COLUMN_LAST_MODIFIED` 只读限制使用导出时间。
+   - 导出至公共共享目录通过系统 SAF（`ACTION_OPEN_DOCUMENT_TREE` + `Mono.Android` 内置框架 API `Android.Provider.DocumentsContract`，严禁引入额外 `Xamarin.AndroidX.*` NuGet 破坏 `.NET MAUI` 锁定的 AndroidX 约束导致 `NU1608`）执行；`SafExportService.ExportDirectoryAsync` 使用 80 KiB 缓冲流式复制、逐级拒绝符号链接/重解析点并在打开句柄后复核属性，响应取消令牌；`AndroidSafDocumentTree.OpenWriteFile` 固定向 `DocumentsContract.CreateDocument(resolver, _documentUri, "application/octet-stream", name)` 传入通用二进制 MIME，防止 Android `ExternalStorageProvider` 为导出 Mod 文件追加 `.txt` 等额外扩展名。注：应用私有目录保留历史版本的原始修改时间，而经 SAF 导出至共享目录的文件受 Android `DocumentsContract.Document.COLUMN_LAST_MODIFIED` 只读限制使用导出时间。
 4. **`.NET 10 MAUI` Material Design 3 解决方案与共享边界**：
    - `WorkshopVault.Mobile.Core` 为纯 `net10.0` 类库，链接 `WorkshopVault.App` 的 `Services/{Format,QrAndLicenses,WorkshopBackend}.cs` 与 `Settings/AppSettings.cs` 并嵌入 `LICENSE` 及 `notices/*.txt`，所有移动端 ViewModel、Keystore 契约与 SAF 导出逻辑可在桌面/Linux/macOS 直接通过 `WorkshopVault.Mobile.Tests` 回归验证。
    - `WorkshopVault.Mobile.csproj`（`net10.0-android`、`UseMaui=true`、`UseMaterial3=true`）**仅**收录于 `WorkshopVault.Mobile.sln`，不加入主 `WorkshopVault.sln`，确保未安装 `maui-android` 工作负载的桌面/Linux/macOS 构建与测试零破坏。
    - `MobileMainViewModel`、`MobileLoginViewModel`、`MobileSettingsViewModel` 保持与桌面端一致的 `_connectGate` 非匿名 Fail-Closed 重连、`DiffBaseManifest`/`DiffTargetManifest` 空值合并与跨刷新保持（`ComparePage` `Picker` 通过 `SelectedIndexChanged` 解耦避免回写 `null` 或覆盖手动输入）、`MobileAsyncCommand` 全量 `onError` 路由与严格 HTTPS-only 外部链接校验；`SettingsPage` 暴露 `PreserveTimestamps` 开关并明确提示应用私有目录保留原始修改时间、SAF 共享导出受 Android `COLUMN_LAST_MODIFIED` 只读限制使用导出时间；`LoginPage` 在非忙碌（`!IsBusy`）时始终暴露显式清理/登出入口（已登录显示“退出登录”，匿名态显示“清除已保存凭据”），允许用户在匿名或 Keystore 密文损坏（`HasSavedLogin() == false`）时仍可经确认调用 `ForgetSavedLogin()`；`AndroidMobileUiServices.CopyTextAsync` 经 `MainThread.InvokeOnMainThreadAsync` 切回主线程写入剪贴板。
+
+---
+
+## 6. CI/CD、交叉发布与仓内文档卫生门禁
+
+涉及文件：`.github/workflows/ci.yml`、`scripts/verify.ps1`、`tests/WorkshopVault.Tests/EngineTests.cs`、`AGENTS.md`
+
+1. **`scripts/verify.ps1` 第 7 步文档卫生门禁**：
+   - 仓内一键验收脚本在执行构建、全量测试、CLI 合规冒烟、严格 YAML 重复键检查与 `git diff --check` 之后，必须自动校验 `AGENTS.md`、`README.md`、`README.zh-CN.md` 及 `docs/**/*.md` 中的全部相对 Markdown 链接（忽略 `http(s)://`、`mailto:`、`file://` 与页内锚点）均指向仓内真实存在目标。
+   - 同时强制 `README.md` 全文以及每个 `docs/releases/*.md` 首个 `---` 分割线之前的英文半段保持 **0 中文/全角字符**（`[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]`），防止双语文档语种污染。
+2. **跨架构交叉发布校验边界（`osx-x64`）**：
+   - 在 ARM64 `macos-latest` runner 上交叉发布 `osx-x64` 框架依赖 CLI 时，不可直接用本机 ARM64 `dotnet` 执行 x64 程序集，必须校验 Mach-O 64 位头与 `CPU_TYPE_X86_64`（`0x01000007`）、`WorkshopVault.Cli` / `.dll` / `.deps.json` / `.runtimeconfig.json` 非空完整性，以及 `WorkshopVault.Cli.deps.json` 中 `runtimeTarget`（后缀 `/osx-x64`）与 `WorkshopVault.Cli/<version>` 元数据。
+3. **CI 并发超时与两段式发版**：
+   - 4 核高并发 CI runner 上运行数百项测试时，本地环回 socket 测试（如 `CdnTiming`）预留充足超时（`30s`），避免 JIT/调度抢占误判取消。
+   - 发版遵循「先推 `main` 确认 7/7 全绿 → 再单推 `v*.*.*` 标签」避免触发重复双工作流，且必须在 `docs/releases/<tag>.md` 编写中英双语更新日志供 `.github/workflows/ci.yml` `--notes-file` 自动载入。

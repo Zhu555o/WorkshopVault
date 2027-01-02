@@ -9,7 +9,8 @@
     3. 全量测试套件（Windows 跑 Core/App/CLI/Mobile 四套，Linux/macOS 跑 Core/CLI/Mobile 三套）；
     4. WorkshopVault.Cli 合规冒烟（--version、--licenses 全部许可标记、--gui 退出码 2）；
     5. .github/workflows/ci.yml 严格 YAML 解析与重复键检查；
-    6. git diff --check（工作区与暂存区空白/行尾/冲突标记检查）。
+    6. git diff --check（工作区与暂存区空白/行尾/冲突标记检查）；
+    7. 仓内 Markdown 文档卫生校验（相对链接有效性、README.md 与 docs/releases/*.md 英文半段零中文/全角字符检查）。
 #>
 [CmdletBinding()]
 param(
@@ -92,7 +93,7 @@ function Resolve-PythonCommand {
         if ($onWindows -and $cmd.Source -like '*\WindowsApps\*') { continue }
         return $cmd.Source
     }
-    throw 'Python interpreter not found on PATH (required for strict YAML duplicate-key validation).'
+    throw 'Python interpreter not found on PATH (required for strict YAML and Markdown doc validation).'
 }
 
 Push-Location -LiteralPath $repoRoot
@@ -269,6 +270,100 @@ print(f"YAML OK ({path}, {len(doc)} top-level keys, PyYAML {yaml.__version__})")
         throw "git diff --cached --check failed:`n$($cachedDiffRes.StdOut)$($cachedDiffRes.StdErr)"
     }
     Write-Host '  [OK] git diff --check passed'
+
+    # 7. Repository Markdown doc hygiene (relative links + zero-CJK purity on README.md & release English halves)
+    Write-Step 'Validating repository Markdown docs: relative links, README.md zero-CJK purity'
+    $docValidator = @'
+import pathlib, re, sys
+from urllib.parse import unquote
+
+repo_root = pathlib.Path.cwd().resolve()
+md_files = [
+    repo_root / "AGENTS.md",
+    repo_root / "README.md",
+    repo_root / "README.zh-CN.md",
+]
+docs_dir = repo_root / "docs"
+if docs_dir.is_dir():
+    md_files.extend(sorted(docs_dir.rglob("*.md")))
+
+missing_docs = [str(p.relative_to(repo_root)) for p in md_files if not p.is_file()]
+if missing_docs:
+    sys.stderr.write(f"Missing expected documentation file(s): {', '.join(missing_docs)}\n")
+    sys.exit(1)
+
+fenced_re = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*$")
+inline_code_re = re.compile(r"`[^`\n]+`")
+link_re = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\n]+)\)")
+cjk_fullwidth_re = re.compile(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]")
+divider_re = re.compile(r"(?m)^---\s*$")
+
+errors = []
+checked_links = 0
+
+for md_path in md_files:
+    rel_md = md_path.relative_to(repo_root).as_posix()
+    raw = md_path.read_text(encoding="utf-8")
+    stripped = fenced_re.sub(lambda m: "\n" * m.group(0).count("\n"), raw)
+    stripped = inline_code_re.sub("", stripped)
+    for match in link_re.finditer(stripped):
+        target = match.group(1).strip()
+        if not target:
+            continue
+        if target.startswith("<") and ">" in target:
+            target = target[1:target.index(">")].strip()
+        else:
+            target = target.split()[0].strip()
+        lower = target.lower()
+        if (
+            target.startswith("#")
+            or lower.startswith("http://")
+            or lower.startswith("https://")
+            or lower.startswith("mailto:")
+            or lower.startswith("file://")
+        ):
+            continue
+        file_part = target.split("#", 1)[0].strip()
+        if not file_part:
+            continue
+        checked_links += 1
+        candidate = (md_path.parent / unquote(file_part)).resolve()
+        if not candidate.exists():
+            line_no = stripped.count("\n", 0, match.start()) + 1
+            errors.append(f"{rel_md}:{line_no}: broken relative link '{target}' -> '{candidate}'")
+
+def check_zero_cjk(path: pathlib.Path, text: str, scope: str) -> None:
+    rel = path.relative_to(repo_root).as_posix()
+    for match in cjk_fullwidth_re.finditer(text):
+        line_no = text.count("\n", 0, match.start()) + 1
+        ch = match.group(0)
+        errors.append(f"{rel}:{line_no}: disallowed CJK/fullwidth char {ch!r} (U+{ord(ch):04X}) in {scope}")
+        break
+
+readme_path = repo_root / "README.md"
+check_zero_cjk(readme_path, readme_path.read_text(encoding="utf-8"), "README.md")
+
+release_files = sorted((docs_dir / "releases").glob("*.md")) if (docs_dir / "releases").is_dir() else []
+for rel_path in release_files:
+    rel_text = rel_path.read_text(encoding="utf-8")
+    en_half = divider_re.split(rel_text, maxsplit=1)[0]
+    check_zero_cjk(rel_path, en_half, "English release notes section")
+
+if errors:
+    for err in errors:
+        sys.stderr.write(f"DOC GATE ERROR: {err}\n")
+    sys.exit(1)
+
+print(
+    f"Docs OK ({len(md_files)} markdown files, {checked_links} relative links verified, "
+    f"README.md + {len(release_files)} release English section(s) 0 CJK/fullwidth)"
+)
+'@
+    $docRes = Invoke-CapturedProcess -FilePath $pythonExe -Arguments @('-') -StdinText $docValidator
+    if ($docRes.ExitCode -ne 0) {
+        throw "Markdown doc hygiene check failed:`n$($docRes.StdErr)$($docRes.StdOut)"
+    }
+    Write-Host "  [OK] $($docRes.StdOut.Trim())"
 
     Write-Host "`nAll WorkshopVault verification gates PASSED." -ForegroundColor Green
 }

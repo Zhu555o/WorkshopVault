@@ -1,8 +1,8 @@
 # WorkshopVault 历次审计与已修复台账（Audit & Resolved Remediation Log）
 
-> **更新日期**：2027-01-02 | **当前版本**：`0.2.0`（准备发布 `v0.2.0`，双语发布说明见 [`docs/releases/v0.2.0.md`](./releases/v0.2.0.md)） | **归档范围**：`v0.1.0` 实网 E2E 至 Round 5、Review Rounds 1–4、`r5-review-07`（`R5F-H01`～`R5F-M02`，`3e72af2`）、历史版本原始修改时间保留（Scheme A，`a77ade8`）及 Android `.NET 10 MAUI` Material Design 3 客户端与 7 目标 CI 矩阵（`fce3b34`）全部已修复与已落地项
+> **更新日期**：2027-01-02 | **当前版本**：`0.2.0`（已正式发布 Tag `v0.2.0` → `c9d7c41`，Run [`#53316815274`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53316815274) 7/7 全绿、14 项资产与双语发布说明 [`docs/releases/v0.2.0.md`](./releases/v0.2.0.md) 全部上线） | **归档范围**：`v0.1.0` 实网 E2E 至 Round 5、Review Rounds 1–4、`r5-review-07`（`3e72af2`）、历史版本原始修改时间保留（`a77ade8`）、Android `.NET 10 MAUI` Material Design 3 客户端与 7 目标 CI 矩阵（`fce3b34`），以及 `v0.2.0` 正式发版与 CI 全绿根因收口（`d1c4154`、`258b2e8`、`ec27e56`、`c9d7c41`）
 >
-> **文档分工**：本文档**仅归档已解决并配有回归测试的历史审计问题**。待实机/实网验证项与 CI 观测附注维护于 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md)。
+> **文档分工**：本文档**仅归档已解决并配有回归测试的历史审计与 CI 根因修复记录**。待实机/实网手工验证边界维护于 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md)。
 
 ---
 
@@ -20,7 +20,8 @@
 | 最终只读审查（`r5-review-07`） | 2027-01-02（提交 `015cc82`） | 全量工作区独立核验 | 确认此前全部修复通过；新检出 5 项边界问题（`R5F-H01`～`R5F-M02`） | 446（零修改） |
 | `r5-review-07` 收口修复 + 跨架构 CI 扩展 | 2027-01-02（提交 `3e72af2`） | 5 项遗留问题全量收口 + 6 目标 CI/Release 矩阵 | 全部 5 项修复（+151 回归用例）；扩展 `win-arm64` / `linux-arm64` / `osx-x64` CI 与发版 | 597（513 Core + 77 App + 7 CLI） |
 | 历史版本原始修改时间保留（Scheme A，默认开启 + Review Round 1 收口） | 2027-01-02（提交 `a77ade8`） | Core (`FileMaterializer`/`LegacyDownloader`/`WorkshopMetadataSidecarStore`/`WorkshopVaultClient`) + CLI + WPF GUI | 按版本更新时间/HTTP `Last-Modified` 经 Fail-Safe `SafeFileHandle` 与自底向上无符号链接目录遍历保留文件、侧车及目录 mtime；支持 CLI `--preserve-timestamps` / `--no-preserve-timestamps` 与桌面设置开关，完成 Review Round 1 全部 3 项收口（+14 回归用例） | 611（525 Core + 79 App + 7 CLI） |
-| **Section 8.3 Android `.NET 10 MAUI` M3 落地 + Review Round 1 收口 + 7 目标 CI** | **2027-01-02（提交 `fce3b34`）** | **Core Android Bionic/Keystore 钩子 + `Mobile.Core` + `Mobile` MAUI M3（含 `PreserveTimestamps` 开关）+ 7 目标 CI + 独立复审 6 项修复** | **新增 `Mobile.Core` / `Mobile` / `Mobile.Tests` 与 `build-android` APK 流水线（+76 回归用例）；修复集成期 `AndroidPlatformBootstrap` 契约缺陷及 Review Round 1 全部 6 项确认发现** | **687**（568 Core + 79 App + 7 CLI + 33 Mobile） |
+| Section 8.3 Android `.NET 10 MAUI` M3 落地 + Review Round 1 收口 + 7 目标 CI | 2027-01-02（提交 `fce3b34`） | Core Android Bionic/Keystore 钩子 + `Mobile.Core` + `Mobile` MAUI M3（含 `PreserveTimestamps` 开关）+ 7 目标 CI + 独立复审 6 项修复 | 新增 `Mobile.Core` / `Mobile` / `Mobile.Tests` 与 `build-android` APK 流水线（+76 回归用例）；修复集成期 `AndroidPlatformBootstrap` 契约缺陷及 Review Round 1 全部 6 项确认发现 | 687（568 Core + 79 App + 7 CLI + 33 Mobile） |
+| **`v0.2.0` 正式发版 + 7 目标 CI 根因修复闭环** | **2027-01-02（`d1c4154` → `258b2e8` → `ec27e56` → `c9d7c41`）** | **双语发布说明、全量文档清洗、Unix `flock` / macOS `/private/var` / Android `NU1608` / `osx-x64` 交叉校验 / `CdnTiming` CI 超时** | **彻底根治历史 Linux/macOS/Android CI 失败；Run `#53316815274` 7/7 全绿，正式上线 `v0.2.0` 全部 14 项资产；沉淀收尾门禁与 `verify.ps1` 第 7 步文档卫生门禁** | **687**（568 Core + 79 App + 7 CLI + 33 Mobile） |
 
 ---
 
@@ -132,17 +133,39 @@
 | **Review Round 1 收口（6 项）** | HIGH–LOW | 1) **[HIGH]** `AndroidKeystoreCredentialStore.Save()` 将 `_cipher.Encrypt`（含 `ZeroMemory`）移入 `AcquireLock()` 内 `RejectUnsafeExistingTarget()` 与 CAS `LoadStrict()` 之后，消除 Save-vs-Forget 删键竞态及失败保存生成密钥；2) **[HIGH]** `AndroidSafDocumentTree.OpenWriteFile` 固定传入 `"application/octet-stream"` MIME（随后直接基于 Android 内置 `Android.Provider.DocumentsContract.CreateDocument` 重写并移除外部 AndroidX 依赖），杜绝 `ExternalStorageProvider` 追加 `.txt` 等扩展名；3) **[MEDIUM]** `DiffBaseManifest`/`DiffTargetManifest` setter 空值合并、`RunDiffAsync` 空值防护，并将 `ComparePage.xaml` `Picker` 改为 `SelectedIndexChanged` 解耦避免回写 `null` 或清空手动输入；4) **[MEDIUM]** `LoginPage` 在 `!IsBusy` 时持续提供“退出登录/清除已保存凭据”动作且允许匿名/密文损坏时经确认直接 `ForgetSavedLogin()`；5) **[MEDIUM]** `notices/sources.txt` 补齐 `.NET MAUI`（`Microsoft.Maui.Controls`）上游许可；6) **[LOW]** `AndroidMobileUiServices.CopyTextAsync` 经 `MainThread.InvokeOnMainThreadAsync` 切回主线程。 | 回归覆盖 `AndroidKeystoreCredentialStoreTests`（CAS/不安全目标不调 `Encrypt` 与锁内加密验证）与 `MobileViewModelsAndLicensesTests`（`Diff*Manifest` 空值合并、匿名/损坏凭据清除、MAUI 嵌入许可及 `PreserveTimestamps` 断言），`WorkshopVault.Mobile.Tests` 达 33 项。 |
 | **CI / `verify.ps1` 扩展** | ENH | `WorkshopVault.sln`、`scripts/verify.ps1` 与 Windows/Linux/macOS CI 纳入 `WorkshopVault.Mobile.Tests`；新增独立 `build-android`（`ubuntu-latest` + JDK 21 + `maui-android`）Release APK 打包与校验作业，接入 `release` 共 7 组 14 资产。 | `scripts/verify.ps1` 全绿（含 PyYAML 严格无重复键校验与 CRLF 检查）。 |
 
+### 2.11 `v0.2.0` 正式发版与 7 目标 CI 根因修复闭环（`d1c4154`、`258b2e8`、`ec27e56`、`c9d7c41`，2027-01-02）
+
+| 提交 | 范围 / 根因 | Shift Left 修复与验证闭环 |
+| --- | --- | --- |
+| **`d1c4154`** | `v0.2.0` 发版准备与双语文档整理 | 将 `Directory.Build.props` `<Version>` 升至 `0.2.0`，编写中英双语 [`docs/releases/v0.2.0.md`](./releases/v0.2.0.md) 并接入 `.github/workflows/ci.yml` `--notes-file`，同步净化 `README.md` 与 `README.zh-CN.md`。 |
+| **`258b2e8`** | 3 项跨平台 CI 真实失败根因（Android `NU1608`、macOS `/var`→`/private/var` 测试探针、Linux/macOS `fork()`+`flock` 竞态） | 1) 移除外部 `Xamarin.AndroidX.*` 依赖改用 `Mono.Android` 内置 `Android.Provider.DocumentsContract`（消除 `NU1608` 并同步精简 `notices/sources.txt` 与 `MobileViewModelsAndLicensesTests`）；2) `PlatformCredentialStoreTests` 自定义路径探针双向规范化 `/var`、`/tmp`、`/etc` 与 `/private/...` 别名；3) `LegacyDownloader` 在 `renameat` 成功后立即显式 `flock(fd, LOCK_UN)`（`operation = 8`），杜绝并发 `fork()` 短暂继承锁导致 `being used by another process`。 |
+| **`ec27e56`** | ARM64 `macos-latest` runner 上交叉发布 `osx-x64` 后直接执行 `dotnet dist-cli-cross/WorkshopVault.Cli.dll --version` 失败 | `.github/workflows/ci.yml` 改为校验 Mach-O `CPU_TYPE_X86_64`（`0x01000007`）、关键产物文件非空完整性与 `WorkshopVault.Cli.deps.json` 中的 `runtimeTarget`（`/osx-x64`）及 `WorkshopVault.Cli/<version>` 元数据。 |
+| **`c9d7c41`** | 4 核高并发 CI runner 上 `CdnTiming` 本地环回 socket 测试偶发超时 | 将 `tests/WorkshopVault.Tests/EngineTests.cs` 中 `CdnTiming` 环回测试超时提升至 `30s`；触发 `v0.2.0` Release 流水线（GitHub Actions Run [`#53316815274`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53316815274)）**7/7 作业全部绿灯通过**，全部 14 项资产（含 7 份 `.sha256`）及双语说明正式发布上线。 |
+
+### 2.12 `v0.2.0` 周期复盘与工程经验摘要（已固化至 `AGENTS.md` 与 `verify.ps1`）
+
+| 主题 | 踩坑根因 | 永久防复发机制（Shift Left） |
+| --- | --- | --- |
+| **Android 依赖约束** | 额外 `Xamarin.AndroidX.*` 触发 `.NET MAUI` `NU1608` 警告升级为错误 | 优先使用 `Mono.Android` 内置框架 API（`DocumentsContract`），写入 `AGENTS.md` 与 `INVARIANTS.md`。 |
+| **Unix `fork()` + `flock` 竞态** | `renameat` 后未立即 `LOCK_UN`，并行子进程 `fork()` 短暂继承锁阻断立即读取 | `Publish` 在 `renameat` 成功后立即调用 `flock(fd, LOCK_UN)`（`operation = 8`），固化至 `INVARIANTS.md`。 |
+| **macOS 系统符号链接** | macOS 临时目录 `/var/folders/...` 实为 `/private/var/folders/...` | 测试自定义路径探针双向规范化 `/var`、`/tmp`、`/etc` 与 `/private/...` 别名。 |
+| **跨架构交叉发布校验** | ARM64 runner 无法直接运行 `osx-x64` 程序集 | 校验 Mach-O 头 + 产物完整性 + `deps.json` 目标/版本元数据，写入 `ci.yml` 与 `INVARIANTS.md`。 |
+| **低配 CI 并发超时** | 4 核 runner 并行测试抢占触发短超时环回测试误取消 | 环回 socket 测试预留充足超时（`30s`）。 |
+| **移动与安全细节边界** | Keystore 锁外加密竞态、SAF `.txt` 追加、非 UTC 时间比较、匿名态清密文死锁、`Picker` 双向绑定回写 `null` | 全部收口为代码不变量与回归测试，摘要固化至 `AGENTS.md` 与 `INVARIANTS.md`。 |
+| **收尾文档卫生与发版流程** | 迭代多轮后易残留旧提交号、旧测试计数、坏链接或中英文混杂；同时推 `main` 与 tag 触发重复双工作流 | `AGENTS.md` 增设强制「收尾门禁（Closeout Gate）」；`scripts/verify.ps1` 新增第 7 步机器门禁校验全仓相对链接与英文文档 0 中文/全角纯度；沙箱拉取 CI 日志可通过临时 `LOCALAPPDATA` 复用 `gh` 插件鉴权。 |
+
 ---
 
-## 3. 最新全量门禁复核通过记录（2027-01-02，基线 `fce3b34`）
+## 3. 最新全量门禁复核通过记录（2027-01-02，基线 `c9d7c41` / `v0.2.0`）
 
 ### 已通过复核项
+- **GitHub Actions `v0.2.0` 7 目标全绿**：Run [`#53316815274`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53316815274)（提交 `c9d7c41`，Tag `v0.2.0`）全部 **7/7** 作业绿灯通过，正式发布全部 14 项资产及双语说明 [`docs/releases/v0.2.0.md`](./releases/v0.2.0.md)。
 - **构建**：`dotnet build WorkshopVault.sln -c Debug -m:1 -nodeReuse:false -p:TreatWarningsAsErrors=true` 与 `-c Release` 均为 **0 警告、0 错误**。
 - **Windows Release 全套测试（无代理）**：**687 / 687 通过**（`WorkshopVault.Tests` **568** + `WorkshopVault.App.Tests` **79** + `WorkshopVault.Cli.Tests` **7** + `WorkshopVault.Mobile.Tests` **33**，0 失败、0 跳过；由 `3e72af2` 597 项 → `a77ade8` 611 项 → `fce3b34` 687 项）。
-- **CLI 合规、CI YAML 与行尾门禁**：`scripts/verify.ps1` 全套通过（`--version` 精确匹配 `Directory.Build.props` 当前版本 `0.2.0`、`--licenses` 含全部合规标记且 `stderr` 为空、`--gui` 返回退出码 `2`、[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 通过 PyYAML 严格重复键校验、`git diff --check` 与逐字节纯 CRLF 校验全部通过）。
+- **CLI 合规、CI YAML、行尾与文档卫生门禁**：`scripts/verify.ps1` 全 7 步通过（`--version` 精确匹配 `WorkshopVault 0.2.0`、`--licenses` 含全部合规标记且 `stderr` 为空、`--gui` 返回退出码 `2`、[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 通过 PyYAML 严格重复键校验、`git diff --check`、纯 CRLF 校验以及第 7 步全仓 Markdown 相对链接与英文文档零中文/全角纯度检查全部通过）。
 - **历史专项复核保留**：`R4-H01`（控制台替代句柄跨槽归属 21/21）、`R4-M03`（强 ETag 93 个合法 ASCII 字符穷举）、Unicode 17.0 1,585 条 C+F 映射 0 差异及 `notices/sources.txt` 归属正确。
 
 ### 非缺陷附注
 - **控制台初始化前置失败**：在尚未分配任何替代句柄前若首次恢复重定向流失败，仍会调用一次 `FreeConsole()`（`CliRunnerTests.cs:744-757` `ConsoleHost_FailedInitialRedirectRestoreAbortsBeforeOpeningReplacements` 显式断言）；该分支不存在自建替代句柄，已验证的替代句柄保留不变量适用于已分配的替代句柄集合。
 
-> 待实机/实网手工验证边界与观测到的 CI 日志附注（`3e72af2` Run #6 与 `015cc82` Run #5）见 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md)。
+> 当前零未解决的代码或 CI 缺陷；仅余待实机/实网手工验证边界，详见 [`docs/KNOWN_ISSUES.md`](./KNOWN_ISSUES.md)。

@@ -1,6 +1,6 @@
 # WorkshopVault 遗留问题台账与待验证边界（`docs/KNOWN_ISSUES.md`）
 
-> **更新日期**：2027-01-02 | **状态**：`r5-review-07` 全部 5 项代码审查遗留问题均已修复并归档；当前仅保留待实机/实网手工验证边界与 2 项待确认的 CI 日志观测记录。
+> **更新日期**：2027-01-02 | **状态**：`r5-review-07` 全部 5 项代码审查遗留问题及历史 CI 失败观测记录均已根因修复并闭环归档（`v0.2.0` 提交 `c9d7c41`，GitHub Actions Run `#53316815274` 7/7 全绿、14 项资产正式发布）；当前**零未解决的代码或 CI 缺陷**，仅保留待实机/实网手工验证边界。
 >
 > 历次审计中**已修复并配回归测试**的完整技术细节归档在 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md)。
 
@@ -22,35 +22,28 @@
 
 ---
 
-## 2. CI 观测附注（待认证 `gh` 核查日志）
+## 2. 历史 CI 观测记录（均已根因定位、修复并闭环归档）
 
-- **观测到的 `3e72af2` 6 目标 CI Run #6 部分失败（待查日志）**：
-  - **Run**：GitHub Actions Run #6（[`53254728589`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53254728589)，提交 `3e72af2`，分支 `main`）：
-    - `Build, Test & Publish (win-x64)`（`windows-latest`，Job `164919863163`）：**SUCCESS**
-    - `Build, Test & Publish (win-arm64)`（`windows-11-arm`，Job `164919862981`）：**SUCCESS**
-    - `Build, Test & Publish CLI (linux-arm64)`（`ubuntu-24.04-arm`，Job `164919863250`）：**SUCCESS**
-    - `Build, Test & Publish CLI (linux-x64)`（`ubuntu-latest`，Job `164919863318`）：**FAILURE**（Step 6 `Run cross-platform tests (Release)` 退出码 `1`）
-    - `Build, Test & Publish CLI (osx-arm64)`（`macos-latest`，Job `164919863213`）：**FAILURE**（Step 6 `Run cross-platform tests (Release)` 退出码 `1`）
-    - `Create GitHub Release`（Job `164920587146`）：`skipped`（非 Tag 触发）
-  - **待办核查**：公开 REST API 无法下载原始步骤日志或 TRX 工件（HTTP `403`）。在认证 `gh` 后执行以下命令确认具体失败用例：
-    ```powershell
-    gh run view 53254728589 --job 164919863318 --log-failed
-    gh run view 53254728589 --job 164919863213 --log-failed
-    ```
-- **观测到的 `015cc82` macOS CI Run #5 偶发失败（待查日志）**：
-  - **Run / Job**：GitHub Actions Run #5（[`53173919575`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53173919575)，提交 `015cc82`，分支 `main`）中 `Build, Test & Publish CLI (osx-arm64)`（`macos-latest`，Job [`164662046968`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53173919575/job/164662046968)）在 Step 6 `Run cross-platform tests (Release)` 以退出码 `1` 失败（同次运行中 `windows-latest` 与 `ubuntu-latest` 均成功）。
-  - **上下文判断**：`015cc82` 仅修改文档、`.gitattributes` 与 `scripts/verify.ps1`（零 `src/` 与 `tests/` 源码改动），而前序提交 `b4978ec` 在 20 分钟前的 Run #3（`main`）与 Run #4（`v0.1.1`）两次均在 `macos-latest` 上全量通过，大概率为 macOS runner 上的偶发测试抖动（flake）。
-  - **待办核查**：未认证 GitHub REST API 无法下载原始日志或 TRX 压缩包（返回 HTTP `403`）。在重新登录 GitHub CLI（`gh auth login` 或重连插件认证）后执行以下命令核查具体失败用例，并结合最新 `main`（`fce3b34`）7 目标 CI 矩阵的运行结果复验：
-    ```powershell
-    gh run view 53173919575 --job 164662046968 --log-failed
-    ```
+此前记录的 2 项 CI 失败观测记录已于 `v0.2.0` 收口阶段通过 `gh run view --log-failed` 完成完整日志核查，并在提交 `258b2e8`、`ec27e56`、`c9d7c41` 中全部根因修复（技术细节归档于 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md) §2.11）：
+
+- **`3e72af2` Run #6（[`53254728589`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53254728589)，`linux-x64` / `osx-arm64` 失败）与 `015cc82` Run #5（[`53173919575`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53173919575)，`osx-arm64` 失败）**：**已根因修复并关闭**。
+  - **Unix `fork()` + `flock` 竞态（`258b2e8`）**：`LegacyDownloader` 发布文件在 `renameat` 成功后立即显式 `flock(fd, LOCK_UN)`（`operation = 8`），根治同进程并行 `Process.Start()`/`fork()` 短暂继承内核文件锁导致的 `being used by another process` 故障；
+  - **macOS `/var` ↔ `/private/var` 符号链接别名（`258b2e8`）**：`PlatformCredentialStoreTests` 路径前缀探针双向规范化 `/var`、`/tmp`、`/etc` 与 `/private/...` 别名；
+  - **Android `NU1608` 依赖冲突（`258b2e8`）**：移除外部 AndroidX NuGet，改用 `Mono.Android` 内置 `Android.Provider.DocumentsContract`；
+  - **`osx-x64` 交叉发布校验边界（`ec27e56`）**：在 ARM64 `macos-latest` runner 上改为校验 Mach-O 架构头、关键产物完整性与 `WorkshopVault.Cli.deps.json` 目标/版本元数据，不再直接用本机 ARM64 `dotnet` 执行 x64 程序集；
+  - **CI 低配并发环回超时（`c9d7c41`）**：将 `EngineTests.cs` 中 `CdnTiming` 环回 socket 测试超时提升至 `30s`，消除 4 核 CI runner 高并发抢占导致的误判取消。
+- **全绿闭环验证**：`v0.2.0`（提交 `c9d7c41`，GitHub Actions Run [`#53316815274`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53316815274)）**7/7 作业全部绿灯通过**（`win-x64`、`win-arm64`、`linux-x64`、`linux-arm64`、`osx-arm64` + 交叉 `osx-x64`、`build-android` APK 及 `release`），全部 14 项资产与 SHA-256 校验已正式上线发布。
+
+当前**零未解决的 CI 或代码问题**。
 
 ---
 
 ## 3. 待实机 / 实网验证边界
 
+以下均为需要真实物理主机、系统密钥环守护进程或真实 Steam 账号凭据的外部环境边界（CI 7 目标构建/打包与 687/687 离线自动化测试均已通过）：
+
 - 原生 macOS（APFS / HFS+）卷 `statfs` + `pathconf` 探测与真实 macOS Keychain（`security -i`）交互；
-- 真实 Linux Secret Service 守护进程（`secret-tool`）与 ext4 文件系统实测（x64 与 `linux-arm64`）；
-- 原生 Windows ARM64（`win-arm64`）WPF 桌面渲染与单文件启动核验（除 `windows-11-arm` CI 冒烟外）；
-- Android `.NET 10 MAUI`（`net10.0-android`）CI `build-android` APK 打包与真实 Android 11+ 真机端到端验证（AndroidKeyStore AES-256-GCM 凭据保存/恢复/清除、Bionic `LegacyDownloader` 断点续传、应用私有目录原始修改时间保留与 SAF `ACTION_OPEN_DOCUMENT_TREE` 共享目录导出、M3 深色/浅色视觉布局）；
+- 真实 Linux Secret Service 守护进程（`secret-tool`）与 ext4 文件系统实测（`linux-x64` 与 `linux-arm64`）；
+- 原生 Windows ARM64（`win-arm64`）WPF 桌面渲染与单文件启动核验（`windows-11-arm` CI 冒烟与全套测试已通过）；
+- 真实 Android 11+ 真机端到端验证（`build-android` CI Release APK 已于 `v0.2.0` Run `#53316815274` 绿灯产出 `WorkshopVault-android.apk` 38,560,378 B；真机侧待核验 AndroidKeyStore AES-256-GCM 凭据保存/恢复/清除、Bionic `LegacyDownloader` 断点续传、应用私有目录原始修改时间保留、SAF `ACTION_OPEN_DOCUMENT_TREE` 共享目录导出及 M3 深色/浅色视觉布局）；
 - 真实 Steam 账号登录态（QR / Steam Guard / DPAPI / 私有物品 / 跨账号切换）端到端实网验证（手工验证命令见 [`docs/HANDOVER.md`](./HANDOVER.md) 第 5.1 节）。

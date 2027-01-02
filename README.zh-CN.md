@@ -129,7 +129,7 @@ WorkshopVault.exe collection https://steamcommunity.com/sharedfiles/filedetails/
 
 ### 一键全量验收
 
-运行 [`scripts/verify.ps1`](scripts/verify.ps1) 可自动清除当前会话的代理环境变量、执行调试版与发布版零警告构建、运行全量测试套件、执行 CLI 合规冒烟测试（`--version`、`--licenses`、`--gui`）、校验 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 是否存在重复键并执行 `git diff --check`：
+运行 [`scripts/verify.ps1`](scripts/verify.ps1) 可自动清除当前会话的代理环境变量、执行调试版与发布版零警告构建、运行全量测试套件、执行 CLI 合规冒烟测试（`--version`、`--licenses`、`--gui`）、校验 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 是否存在重复键、执行 `git diff --check`，并核查仓内 Markdown 相对链接与英文文档纯度：
 
 ```powershell
 pwsh -NoProfile -File scripts/verify.ps1

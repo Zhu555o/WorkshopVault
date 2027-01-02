@@ -13,7 +13,7 @@
 | `src/WorkshopVault.Mobile/` | Android `.NET 10 MAUI`（`net10.0-android`、`UseMaterial3=true`）客户端与 AndroidKeyStore/SAF 平台桥接（独立于 `WorkshopVault.Mobile.sln`） |
 | `tests/` | 四个测试套件：`WorkshopVault.Tests`（Core）、`WorkshopVault.App.Tests`、`WorkshopVault.Cli.Tests`、`WorkshopVault.Mobile.Tests` |
 | `notices/` & `LICENSE` | `MITNC-1.1` 与上游许可声明，编译期作为 `EmbeddedResource` 嵌入产物供 `--licenses` 及移动端许可证页输出 |
-| `scripts/verify.ps1` | 仓内一键验收脚本（清代理、Debug/Release 零警告构建、全量测试、CLI 合规冒烟、YAML 重复键与 `git diff --check`） |
+| `scripts/verify.ps1` | 仓内一键验收脚本（清代理、Debug/Release 零警告构建、全量测试、CLI 合规冒烟、YAML 重复键、`git diff --check` 与 Markdown 文档链接/语种校验） |
 | `docs/` | 架构不变量、工程交接与审计台账（按需阅读，见下方路由表） |
 
 ## 隐性架构边界（源码浏览不易发现）
@@ -40,10 +40,28 @@
 4. **无实证不宣称通过**：任何修复、构建、测试或审查结论都必须基于本次实际运行结果或源码证据，因为推测性放行会掩盖真实回归。
 5. **修根因不绕过门禁**：遇到测试或静态门禁失败时修复根因而非禁用检查或放宽断言，因为削弱校验会把故障推迟到发布后。
 
+## 收尾门禁（Closeout Gate）
+
+每次任务收口或版本发布前**必须**完成以下收尾检查（由 `scripts/verify.ps1` 第 7 步与人工复核共同把关）：
+
+1. **全量文档整理与一致性核查**：核查仓内全部 Markdown 文档（`AGENTS.md`、`README.md`、`README.zh-CN.md`、`docs/*.md`、`docs/releases/*.md`），消除过时提交号、旧测试计数、滞后路由描述、失效相对链接与失效锚点。
+2. **双语说明严格语种纯度**：`README.md` 与 `docs/releases/*.md` 英文半段必须保持 **0 中文/全角字符**；`README.zh-CN.md` 保持纯简体中文（仅允许通用技术简写如 `AI`/`CLI`/`APK`、必要专有名词及代码块内容，禁止残留英文散文词）。
+3. **两段式发版与双语更新日志**：发版严格遵循「先推 `main` 确认全绿 → 再单推 `v*.*.*` 标签」避免触发重复双工作流，且必须在 `docs/releases/<tag>.md` 编写中英双语更新日志供 `.github/workflows/ci.yml` `--notes-file` 自动载入（禁止退化为自动 `Full Changelog`）。
+
+## 历史踩坑与工程经验
+
+1. **Android 依赖最小化防 `NU1608`**：优先用 `Mono.Android` 内置框架 API（如 `Android.Provider.DocumentsContract`），避免引入额外 `Xamarin.AndroidX.*` NuGet 破坏 `.NET MAUI` 锁定的 AndroidX 版本约束。
+2. **Unix `fork()` + `flock` 竞态**：持有 `flock(LOCK_EX)` 的发布文件在 `renameat` 成功后必须立即显式 `flock(fd, LOCK_UN)`（`operation = 8`），防止同进程并行 `Process.Start()`/`fork()` 在 `execve()` 前短暂继承内核文件锁导致调用方立即读取时报 `being used by another process`。
+3. **macOS `/var` → `/private/var` 真实符号链接**：macOS 临时目录位于 `/var/folders/...`，测试自定义路径前缀探针须双向规范化 `/var`、`/tmp`、`/etc` 与 `/private/...` 别名。
+4. **跨架构交叉发布校验边界**：在 ARM64 runner 上交叉发布 `osx-x64` 时不可直接用本机 ARM64 `dotnet` 运行 x64 程序集，应校验 Mach-O 架构头、产物完整性与 `deps.json` 目标/版本元数据。
+5. **CI 低配并发超时**：在 4 核 CI runner 并发跑数百项测试时，本地环回 socket 测试须预留充足超时（如 `30s`），避免 JIT/调度抢占误判取消。
+6. **移动与安全细节边界**：Keystore 加密必须置入文件锁与 CAS 校验之后（防与 `Forget` 竞态）；Android SAF 写文件固定传 `"application/octet-stream"` 防 `ExternalStorageProvider` 追加 `.txt` 破坏 Mod 文件名；时间比较前先转 UTC 且文件/目录 `mtime` 写入须 fail-safe；UI 匿名态仍需保留显式凭据清除入口（防密文损坏死锁）；`Picker` 不可与 `Entry` 共享非空双向绑定。
+7. **沙箱内 `gh` 日志拉取技巧**：Windows 沙箱内用 `gh run view --log-failed` 时将 `LOCALAPPDATA` 指向可写暂存目录即可通过内置插件鉴权直接下载日志，无需绕过沙箱。
+
 ## 精确构建、测试与验证命令
 
 ```powershell
-# 一键全量验收（推荐；清代理、Debug/Release 零警告构建、全量测试、CLI 合规冒烟、YAML 重复键、git diff --check）
+# 一键全量验收（推荐；清代理、Debug/Release 零警告构建、全量测试、CLI 合规冒烟、YAML 重复键、git diff --check、Markdown 文档卫生校验）
 pwsh -NoProfile -File scripts/verify.ps1
 
 # 手动分步命令（Windows 全套；Linux/macOS 将目标替换为 WorkshopVault.Cli 与 Core/Cli/Mobile 测试项目）
@@ -70,8 +88,9 @@ dotnet build src/WorkshopVault.Mobile/WorkshopVault.Mobile.csproj -c Release -f 
 
 | 修改范围 | 先读文档 |
 | :--- | :--- |
-| Steam 会话代次、`PublicCache`、`LegacyDownloader`、时间戳保留、跨平台凭据、WPF/控制台句柄、Android Bionic/Keystore/SAF/MAUI 细则 | `docs/INVARIANTS.md` |
-| 项目背景、实网 E2E 清单、跨平台演进计划与交接上下文 | `docs/HANDOVER.md` |
-| `r5-review-07`（`R5F-H01`～`R5F-M02`）已归档收口索引、CI 日志观测附注与待实机/实网手工验证项 | `docs/KNOWN_ISSUES.md` |
-| 历次审计中已修复问题的完整历史台账（含 `a77ade8` 与 `fce3b34`） | `docs/AUDIT_LOG.md` |
-| CI 矩阵、许可标记断言与 Tag 自动发版逻辑 | `.github/workflows/ci.yml` |
+| Steam 会话代次、`PublicCache`、`LegacyDownloader`、时间戳保留、跨平台凭据、WPF/控制台句柄、Android Bionic/Keystore/SAF/MAUI 及 CI/文档门禁细则 | `docs/INVARIANTS.md` |
+| 项目背景、已发布版本（含 `v0.2.0`）、实网 E2E 清单、跨平台演进计划与交接上下文 | `docs/HANDOVER.md` |
+| `r5-review-07` 与历史 CI 失败已闭环归档索引（零未决代码/CI 缺陷）及待实机/实网手工验证项 | `docs/KNOWN_ISSUES.md` |
+| 历次审计、CI 根因修复与演进里程碑的完整历史台账（含 `v0.2.0` / `c9d7c41` 与复盘摘要） | `docs/AUDIT_LOG.md` |
+| 各版本中英双语发布说明（如 `docs/releases/v0.2.0.md`，供 `ci.yml` `--notes-file` 自动载入 GitHub Release） | `docs/releases/` |
+| CI 矩阵、交叉发布校验、许可标记断言与 Tag 自动发版逻辑 | `.github/workflows/ci.yml` |
