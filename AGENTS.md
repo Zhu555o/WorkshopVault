@@ -52,6 +52,7 @@
    - 本机开发盘/工作区绝对路径（统一改写为 `<workspace>` 或仓内相对路径）；
    - 真实 Token / API Key / 私钥 / 凭据密文、真实 Steam 账号或真实 SteamID（仅允许合成测试 ID）、真实本机私有代理端口与内网 IP（仅允许通用占位示例）。
    - `scripts/verify.ps1` 第 7 步自动拦截全仓 Markdown 中的本机用户路径与 AI 临时目录路径泄露；公开仓库名与开源许可署名保留不变。
+5. **Codex 协作提交署名**：凡有 OpenAI Codex 参与编写或审查的提交，在提交信息末尾附带 `Co-authored-by: Codex <267193182+codex@users.noreply.github.com>`，确保 GitHub 自动关联 `@codex` 贡献者。
 
 ## 历史踩坑与工程经验
 
