@@ -296,6 +296,7 @@ fenced_re = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*$")
 inline_code_re = re.compile(r"`[^`\n]+`")
 link_re = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\n]+)\)")
 cjk_fullwidth_re = re.compile(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]")
+local_leak_re = re.compile(r"(?:[A-Za-z]:[/\\]Users[/\\][^\s`\"'<>]+|\.gemini[/\\])", re.I)
 divider_re = re.compile(r"(?m)^---\s*$")
 
 errors = []
@@ -304,6 +305,10 @@ checked_links = 0
 for md_path in md_files:
     rel_md = md_path.relative_to(repo_root).as_posix()
     raw = md_path.read_text(encoding="utf-8")
+    for leak in local_leak_re.finditer(raw):
+        line_no = raw.count("\n", 0, leak.start()) + 1
+        errors.append(f"{rel_md}:{line_no}: disallowed local machine/user path literal detected")
+        break
     stripped = fenced_re.sub(lambda m: "\n" * m.group(0).count("\n"), raw)
     stripped = inline_code_re.sub("", stripped)
     for match in link_re.finditer(stripped):
