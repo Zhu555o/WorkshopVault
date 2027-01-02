@@ -849,16 +849,29 @@ jobs:
             prerelease_flag=(--prerelease)
           fi
 
+          notes_file="docs/releases/${RELEASE_TAG}.md"
+          notes_args=(--generate-notes)
+          if [[ -f "${notes_file}" ]]; then
+            echo "Using curated release notes from ${notes_file}."
+            notes_args=(--notes-file "${notes_file}")
+          else
+            echo "No curated release notes at ${notes_file}; falling back to --generate-notes."
+          fi
+
           # Query the releases API directly (with --slurp + external jq) so API/auth errors fail loudly
           # and draft releases are detected accurately on workflow re-runs.
           existing_id="$(gh api --paginate --slurp "repos/${GH_REPO}/releases?per_page=100" | jq --arg tag "${RELEASE_TAG}" -r 'add // [] | map(select(.tag_name == $tag)) | .[0].id // empty')"
           if [[ -n "${existing_id}" ]]; then
             echo "Release for ${RELEASE_TAG} already exists (id=${existing_id}); replacing assets with --clobber."
             gh release upload "${RELEASE_TAG}" "${assets[@]}" --clobber
+            if [[ -f "${notes_file}" ]]; then
+              echo "Updating release title and notes from ${notes_file}."
+              gh release edit "${RELEASE_TAG}" --title "${RELEASE_TAG}" --notes-file "${notes_file}"
+            fi
           else
             gh release create "${RELEASE_TAG}" "${assets[@]}" \
               --verify-tag \
               --title "${RELEASE_TAG}" \
-              --generate-notes \
+              "${notes_args[@]}" \
               ${prerelease_flag[@]+"${prerelease_flag[@]}"}
           fi

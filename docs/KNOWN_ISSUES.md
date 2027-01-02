@@ -8,7 +8,7 @@
 
 ## 1. `r5-review-07` 遗留问题收口状态（5 / 5 已修复并归档）
 
-此前记录的 5 项 `r5-review-07` 边界问题均已完成 Shift Left 根因修复并补充回归测试（详见 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md) §2.8 与 [`docs/INVARIANTS.md`](./INVARIANTS.md)）：
+此前记录的 5 项 `r5-review-07` 边界问题均已于提交 `3e72af2` 完成 Shift Left 根因修复并补充回归测试（详见 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md) §2.8 与 [`docs/INVARIANTS.md`](./INVARIANTS.md)）：
 
 | ID | 级别 | 位置 | 状态 | 修复摘要与回归测试 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -40,7 +40,7 @@
 - **观测到的 `015cc82` macOS CI Run #5 偶发失败（待查日志）**：
   - **Run / Job**：GitHub Actions Run #5（[`53173919575`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53173919575)，提交 `015cc82`，分支 `main`）中 `Build, Test & Publish CLI (osx-arm64)`（`macos-latest`，Job [`164662046968`](https://github.com/Zhu555o/WorkshopVault/actions/runs/53173919575/job/164662046968)）在 Step 6 `Run cross-platform tests (Release)` 以退出码 `1` 失败（同次运行中 `windows-latest` 与 `ubuntu-latest` 均成功）。
   - **上下文判断**：`015cc82` 仅修改文档、`.gitattributes` 与 `scripts/verify.ps1`（零 `src/` 与 `tests/` 源码改动），而前序提交 `b4978ec` 在 20 分钟前的 Run #3（`main`）与 Run #4（`v0.1.1`）两次均在 `macos-latest` 上全量通过，大概率为 macOS runner 上的偶发测试抖动（flake）。
-  - **待办核查**：未认证 GitHub REST API 无法下载原始日志或 TRX 压缩包（返回 HTTP `403`）。在重新登录 GitHub CLI（`gh auth login` 或重连插件认证）后执行以下命令核查具体失败用例，并结合本次合入后的新 CI 矩阵复验：
+  - **待办核查**：未认证 GitHub REST API 无法下载原始日志或 TRX 压缩包（返回 HTTP `403`）。在重新登录 GitHub CLI（`gh auth login` 或重连插件认证）后执行以下命令核查具体失败用例，并结合最新 `main`（`fce3b34`）7 目标 CI 矩阵的运行结果复验：
     ```powershell
     gh run view 53173919575 --job 164662046968 --log-failed
     ```
@@ -52,5 +52,5 @@
 - 原生 macOS（APFS / HFS+）卷 `statfs` + `pathconf` 探测与真实 macOS Keychain（`security -i`）交互；
 - 真实 Linux Secret Service 守护进程（`secret-tool`）与 ext4 文件系统实测（x64 与 `linux-arm64`）；
 - 原生 Windows ARM64（`win-arm64`）WPF 桌面渲染与单文件启动核验（除 `windows-11-arm` CI 冒烟外）；
-- Android `.NET 10 MAUI`（`net10.0-android`）CI `build-android` APK 打包与真实 Android 11+ 真机端到端验证（AndroidKeyStore AES-256-GCM 凭据保存/恢复/清除、Bionic `LegacyDownloader` 断点续传、SAF `ACTION_OPEN_DOCUMENT_TREE` 共享目录导出、M3 深色/浅色视觉布局）；
+- Android `.NET 10 MAUI`（`net10.0-android`）CI `build-android` APK 打包与真实 Android 11+ 真机端到端验证（AndroidKeyStore AES-256-GCM 凭据保存/恢复/清除、Bionic `LegacyDownloader` 断点续传、应用私有目录原始修改时间保留与 SAF `ACTION_OPEN_DOCUMENT_TREE` 共享目录导出、M3 深色/浅色视觉布局）；
 - 真实 Steam 账号登录态（QR / Steam Guard / DPAPI / 私有物品 / 跨账号切换）端到端实网验证（手工验证命令见 [`docs/HANDOVER.md`](./HANDOVER.md) 第 5.1 节）。

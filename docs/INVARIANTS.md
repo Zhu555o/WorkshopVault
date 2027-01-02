@@ -35,7 +35,7 @@
 
 ## 2. 文件系统安全、断点续传与旧版 UGC 下载
 
-涉及文件：`src/WorkshopVault.Core/Engine/PartialStore.cs`、`Engine/FileMaterializer.cs`、`Engine/LegacyDownloader.cs`、`OutputNaming.cs`、`UnicodeCaseFolding.cs`、`WorkshopModels.cs`
+涉及文件：`src/WorkshopVault.Core/Engine/PartialStore.cs`、`Engine/FileMaterializer.cs`、`Engine/LegacyDownloader.cs`、`OutputNaming.cs`、`UnicodeCaseFolding.cs`、`WorkshopMetadataSidecar.cs`、`WorkshopModels.cs`
 
 1. **同物品并发下载 `.partial` 独占锁（`PartialStore.cs`）**：
    - 每个进行中的 `.wv-<id>-<guid>.partial` 目录持有兄弟 `.lock`（Windows 为 `FileShare.None` + `DeleteOnClose`）；复用或清理旧 `.partial` 时跳过带锁目录，防止同物品并发下载互删在途文件。
@@ -58,8 +58,8 @@
    - `206` 与 `416` 从 `Content.Headers.NonValidated` 仅接受单条原始 `Content-Range`（重复/内部非法空白/溢出即失败）。`206` 逐段核验起点、总长与实收字节数（最多 128 次）；`416` 仅接受 `bytes */N`。所有成功路径在同一独占写入句柄上复核最终长度后再发布。
 6. **历史版本原始修改时间保留（默认开启，可关闭）**：
    - `DownloadRequest.PreserveTimestamps` 与 `AppSettings.PreserveTimestamps` 默认均为 `true`（旧版缺少该键的 `settings.json` 自动默认 `true`）；CLI 通过 `--preserve-timestamps` / `--no-preserve-timestamps`（互斥）按次覆盖设置。
-   - 仅当时间戳严格大于 `DateTimeOffset.UnixEpoch` 时生效（忽略 `MinValue`/`UnixEpoch`/`default`）：Depot 下载优先取 `job.Selected.UpdatedAt`，回退 `DepotManifest.CreationTime`（先规范化为 UTC 再比较 `> DateTime.UnixEpoch`）；旧版 `file_url` UGC 优先取完成响应（`200`/`206`/`416`）中从 `Content.Headers.NonValidated` 严格解析的 `Last-Modified`（严禁提前读取会改写原始头的 `headers.LastModified`），回退 `details.TimeUpdated`。
-   - 所有文件（含 0 字节空文件、`--basis` 复用文件、旧版 UGC 文件及 `.workshopvault-meta.json` 侧车）均在刷新后通过已打开的 `SafeFileHandle` 调用 `FileMaterializer.TrySetFileLastWriteTimeUtc`（`FileMaterializer` 在 `FileStream(handle, ...)` 释放关闭句柄前设置），不跟随符号链接/重解析点；对受限文件系统或超范围时间戳（`UnauthorizedAccessException` / `IOException` / `PlatformNotSupportedException` / `ArgumentOutOfRangeException`）保持降级而不中断已完成下载或破坏旧版断点，但不吞掉 `ObjectDisposedException`。
+   - 仅当时间戳严格大于 `DateTimeOffset.UnixEpoch` 时生效（忽略 `MinValue`/`UnixEpoch`/`default`）：Depot 下载经 `WorkshopVaultClient.ResolveDepotTimestamp` 优先取 `job.Selected.UpdatedAt`，回退 `DepotManifest.CreationTime`（先规范化为 UTC 再比较 `> DateTime.UnixEpoch`）；旧版 `file_url` UGC 经 `LegacyDownloader.ResolveLegacyTimestamp` 优先取完成响应（`200`/`206`/`416`）中从 `Content.Headers.NonValidated` 严格解析的 `Last-Modified`（严禁提前读取会改写原始头的 `headers.LastModified`），回退 `details.TimeUpdated`。
+   - 所有文件（含 0 字节空文件、`--basis` 复用文件、旧版 UGC 文件及经 `WorkshopMetadataSidecarStore.WriteAsync` 写入的 `.workshopvault-meta.json` 侧车）均在刷新后通过已打开的 `SafeFileHandle` 调用 `FileMaterializer.TrySetFileLastWriteTimeUtc`（`FileMaterializer` 在 `FileStream(handle, ...)` 释放关闭句柄前设置），不跟随符号链接/重解析点；对受限文件系统或超范围时间戳（`UnauthorizedAccessException` / `IOException` / `PlatformNotSupportedException` / `ArgumentOutOfRangeException`）保持降级而不中断已完成下载或破坏旧版断点，但不吞掉 `ObjectDisposedException`。
    - 目录时间戳经 `FileMaterializer.ApplyDirectoryTimestampsBottomUp` / `TrySetDirectoryLastWriteTimeUtc` 按最深子目录到输出根目录自底向上设置（并在写入 `.workshopvault-meta.json` 后恢复输出目录 mtime）；逐级跳过并拒绝符号链接/重解析点，遇受限文件系统或超范围时间戳时降级不阻断已完成下载；旧版 UGC 在 `UseExactOutputPath == true` 时不修改共享输出目录 mtime。
 
 ---
@@ -126,4 +126,4 @@
 4. **`.NET 10 MAUI` Material Design 3 解决方案与共享边界**：
    - `WorkshopVault.Mobile.Core` 为纯 `net10.0` 类库，链接 `WorkshopVault.App` 的 `Services/{Format,QrAndLicenses,WorkshopBackend}.cs` 与 `Settings/AppSettings.cs` 并嵌入 `LICENSE` 及 `notices/*.txt`，所有移动端 ViewModel、Keystore 契约与 SAF 导出逻辑可在桌面/Linux/macOS 直接通过 `WorkshopVault.Mobile.Tests` 回归验证。
    - `WorkshopVault.Mobile.csproj`（`net10.0-android`、`UseMaui=true`、`UseMaterial3=true`）**仅**收录于 `WorkshopVault.Mobile.sln`，不加入主 `WorkshopVault.sln`，确保未安装 `maui-android` 工作负载的桌面/Linux/macOS 构建与测试零破坏。
-   - `MobileMainViewModel`、`MobileLoginViewModel`、`MobileSettingsViewModel` 保持与桌面端一致的 `_connectGate` 非匿名 Fail-Closed 重连、`DiffBaseManifest`/`DiffTargetManifest` 空值合并与跨刷新保持（`ComparePage` `Picker` 通过 `SelectedIndexChanged` 解耦避免回写 `null` 或覆盖手动输入）、`MobileAsyncCommand` 全量 `onError` 路由与严格 HTTPS-only 外部链接校验；`LoginPage` 在非忙碌（`!IsBusy`）时始终暴露显式清理/登出入口（已登录显示“退出登录”，匿名态显示“清除已保存凭据”），允许用户在匿名或 Keystore 密文损坏（`HasSavedLogin() == false`）时仍可经确认调用 `ForgetSavedLogin()`；`AndroidMobileUiServices.CopyTextAsync` 经 `MainThread.InvokeOnMainThreadAsync` 切回主线程写入剪贴板。
+   - `MobileMainViewModel`、`MobileLoginViewModel`、`MobileSettingsViewModel` 保持与桌面端一致的 `_connectGate` 非匿名 Fail-Closed 重连、`DiffBaseManifest`/`DiffTargetManifest` 空值合并与跨刷新保持（`ComparePage` `Picker` 通过 `SelectedIndexChanged` 解耦避免回写 `null` 或覆盖手动输入）、`MobileAsyncCommand` 全量 `onError` 路由与严格 HTTPS-only 外部链接校验；`SettingsPage` 暴露 `PreserveTimestamps` 开关并明确提示应用私有目录保留原始修改时间、SAF 共享导出受 Android `COLUMN_LAST_MODIFIED` 只读限制使用导出时间；`LoginPage` 在非忙碌（`!IsBusy`）时始终暴露显式清理/登出入口（已登录显示“退出登录”，匿名态显示“清除已保存凭据”），允许用户在匿名或 Keystore 密文损坏（`HasSavedLogin() == false`）时仍可经确认调用 `ForgetSavedLogin()`；`AndroidMobileUiServices.CopyTextAsync` 经 `MainThread.InvokeOnMainThreadAsync` 切回主线程写入剪贴板。

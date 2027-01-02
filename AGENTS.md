@@ -18,10 +18,11 @@
 
 ## 隐性架构边界（源码浏览不易发现）
 
-- **跨项目源码共享**：`WorkshopVault.Cli.csproj` 与 `WorkshopVault.Mobile.Core.csproj` 均通过 `<Compile Include>` 直接链接 `WorkshopVault.App` 下的纯 `net10.0` 源码（`Cli/`、`Services/`、`Settings/`）。这三个目录保持纯 `net10.0` 兼容，引入 WPF 或 Windows 专属 API 会破坏跨平台 CLI 与移动端核心构建。
-- **主/移动端解决方案分离**：`WorkshopVault.Mobile.Core` 与 `WorkshopVault.Mobile.Tests` 收录于 `WorkshopVault.sln` 随全平台门禁一起构建测试；`WorkshopVault.Mobile.csproj`（`net10.0-android`）仅收录于 `WorkshopVault.Mobile.sln`，避免未安装 `maui-android` 工作负载的桌面/Linux/macOS 构建失败。
+- **跨项目源码共享**：`WorkshopVault.Cli.csproj` 通过 `<Compile Include>` 链接 `WorkshopVault.App` 下的纯 `net10.0` 源码（`Cli/`、`Services/`、`Settings/`），`WorkshopVault.Mobile.Core.csproj` 链接其中的 `Services/` 与 `Settings/`。这三个目录保持纯 `net10.0` 兼容，引入 WPF 或 Windows 专属 API 会破坏跨平台 CLI 与移动端核心构建。
+- **主/移动端解决方案分离**：`WorkshopVault.Mobile.Core` 与 `WorkshopVault.Mobile.Tests` 收录于 `WorkshopVault.sln`（共 8 个项目）随全平台门禁一起构建测试；`WorkshopVault.Mobile.csproj`（`net10.0-android`）仅收录于 `WorkshopVault.Mobile.sln`（共 4 个项目），避免未安装 `maui-android` 工作负载的桌面/Linux/macOS 构建失败。
 - **WinExe 退出码行为**：`WorkshopVault.exe` 是 Windows GUI 子系统程序，在 PowerShell 管道中会折叠非零退出码为 `1`；冒烟校验使用 `Start-Process -Wait -PassThru` 或直接测 `WorkshopVault.Cli`。
 - **数据目录与设置分离**：`settings.json` 固定位于各平台默认数据目录；`--data-dir` 仅隔离缓存、历史与凭据作用域。
+- **历史版本修改时间保留**：`PreserveTimestamps` 默认开启（CLI 支持 `--preserve-timestamps` / `--no-preserve-timestamps` 按次覆盖），经已打开 `SafeFileHandle` 与自底向上无符号链接目录遍历写入，受限文件系统降级不中断下载；Android 仅应用私有目录保留原始时间，SAF 共享目录导出受只读 `COLUMN_LAST_MODIFIED` 限制使用导出时间。
 - **行尾与环回测试环境**：文本行尾由 `.gitattributes` 自动规范；本地环回 HTTP 测试受代理环境变量影响，运行测试前先清除当前会话的 `http_proxy`/`https_proxy`/`HTTP_PROXY`/`HTTPS_PROXY`。
 - **许可嵌入同步**：修改依赖或上游声明时，保持 `LICENSE`、`notices/*.txt` 与 `--licenses` 全部合规标记一致。
 
@@ -55,13 +56,13 @@ dotnet test tests/WorkshopVault.App.Tests/WorkshopVault.App.Tests.csproj -c Rele
 dotnet test tests/WorkshopVault.Cli.Tests/WorkshopVault.Cli.Tests.csproj -c Release --no-build
 dotnet test tests/WorkshopVault.Mobile.Tests/WorkshopVault.Mobile.Tests.csproj -c Release --no-build
 
-# 发布 Windows 单文件自包含产物（dist/WorkshopVault.exe，无 .pdb）
+# 发布 Windows 单文件自包含产物（dist/WorkshopVault.exe，无 .pdb；亦支持 -r win-arm64）
 dotnet publish src/WorkshopVault.App/WorkshopVault.App.csproj -c Release -r win-x64 -o dist
 
 # 发布跨平台无头 CLI（框架依赖；RID 可选 linux-x64 / linux-arm64 / osx-arm64 / osx-x64）
 dotnet publish src/WorkshopVault.Cli/WorkshopVault.Cli.csproj -c Release -r linux-x64 --no-self-contained -p:DebugType=none -p:DebugSymbols=false -o dist-cli
 
-# 构建 Android .NET 10 MAUI Release APK（需已安装 maui-android 工作负载与 JDK 21）
+# 构建 Android .NET 10 MAUI Release APK（需已安装 maui-android 工作负载与 JDK 21；若默认 JDK 为更高版本如 JDK 25，请追加 -p:JavaSdkDirectory="<JDK 21 路径>"）
 dotnet build src/WorkshopVault.Mobile/WorkshopVault.Mobile.csproj -c Release -f net10.0-android -p:AndroidPackageFormat=apk -p:TreatWarningsAsErrors=true
 ```
 
@@ -69,8 +70,8 @@ dotnet build src/WorkshopVault.Mobile/WorkshopVault.Mobile.csproj -c Release -f 
 
 | 修改范围 | 先读文档 |
 | :--- | :--- |
-| Steam 会话代次、`PublicCache`、`LegacyDownloader`、跨平台凭据、WPF/控制台句柄细则 | `docs/INVARIANTS.md` |
+| Steam 会话代次、`PublicCache`、`LegacyDownloader`、时间戳保留、跨平台凭据、WPF/控制台句柄、Android Bionic/Keystore/SAF/MAUI 细则 | `docs/INVARIANTS.md` |
 | 项目背景、实网 E2E 清单、跨平台演进计划与交接上下文 | `docs/HANDOVER.md` |
-| 未修复的遗留边界问题（`R5F-H01`～`R5F-M02`）与待实机验证项 | `docs/KNOWN_ISSUES.md` |
-| 历次审计中已修复问题的完整历史台账 | `docs/AUDIT_LOG.md` |
+| `r5-review-07`（`R5F-H01`～`R5F-M02`）已归档收口索引、CI 日志观测附注与待实机/实网手工验证项 | `docs/KNOWN_ISSUES.md` |
+| 历次审计中已修复问题的完整历史台账（含 `a77ade8` 与 `fce3b34`） | `docs/AUDIT_LOG.md` |
 | CI 矩阵、许可标记断言与 Tag 自动发版逻辑 | `.github/workflows/ci.yml` |
