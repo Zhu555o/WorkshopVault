@@ -364,10 +364,9 @@ public sealed class MobileViewModelsAndLicensesTests : IDisposable
             Assert.Contains(marker, full, StringComparison.Ordinal);
         }
 
-        // Verify Android MAUI & DocumentFile upstream entries are embedded from notices/sources.txt.
+        // Verify Android MAUI upstream entry is embedded from notices/sources.txt.
+        Assert.Contains(".NET MAUI", full, StringComparison.Ordinal);
         Assert.Contains("Microsoft.Maui.Controls", full, StringComparison.Ordinal);
-        Assert.Contains("Xamarin.AndroidX.DocumentFile 1.1.0.4", full, StringComparison.Ordinal);
-        Assert.Contains("AndroidX DocumentFile", full, StringComparison.Ordinal);
 
         // Verify SettingsViewModel surfaces the exact same embedded license bundle.
         var backend = new FakeMobileBackend();

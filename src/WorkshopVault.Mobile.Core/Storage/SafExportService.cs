@@ -3,7 +3,7 @@ using WorkshopVault.Core;
 namespace WorkshopVault.Mobile.Core.Storage;
 
 /// <summary>
-/// Abstraction over an Android Storage Access Framework (SAF) <c>DocumentFile</c> tree,
+/// Abstraction over an Android Storage Access Framework (SAF) <c>DocumentsContract</c> tree,
 /// allowing pure <c>net10.0</c> streaming export logic to be unit-tested without Android APIs.
 /// </summary>
 public interface ISafDocumentTree

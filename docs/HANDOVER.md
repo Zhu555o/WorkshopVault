@@ -128,7 +128,7 @@ WorkshopVault/
 ### 环境要求
 - **.NET 10 SDK**（当前开发环境为 `10.0.405`）支持 Windows、Linux、macOS 上的 Core 和纯 CLI。完整解决方案、WPF 应用及 App 测试需要 Windows，桌面发布目标为 `win-x64` 与 `win-arm64`。
 - Windows 默认数据目录为 `%LOCALAPPDATA%\WorkshopVault`，Linux 为 `$XDG_DATA_HOME/WorkshopVault`（未设置或非绝对路径时使用 `~/.local/share/WorkshopVault`），macOS 为 `~/Library/Application Support/WorkshopVault`，Android 为应用私有目录 `Context.FilesDir/WorkshopVault`（下载落盘于应用私有 Downloads 目录）。`settings.json` 固定存放在默认目录，`--data-dir` 只改变缓存、历史与凭据的作用范围。
-- 依赖包：`SteamKit2 3.5.0`、`System.Security.Cryptography.ProtectedData 10.0.0`、`QRCoder 1.9.0`、`Microsoft.Maui.Controls $(MauiVersion)` 与 `Xamarin.AndroidX.DocumentFile 1.1.0.4`（仅 Android 移动端 `WorkshopVault.Mobile`）、`xunit`（仅测试项目）。无任何第三方 WPF UI 库依赖。
+- 依赖包：`SteamKit2 3.5.0`、`System.Security.Cryptography.ProtectedData 10.0.0`、`QRCoder 1.9.0`、`Microsoft.Maui.Controls $(MauiVersion)`（仅 Android 移动端 `WorkshopVault.Mobile`，SAF 直接基于 Android 内置 `Android.Provider.DocumentsContract`，零外部 AndroidX 依赖）、`xunit`（仅测试项目）。无任何第三方 WPF UI 库依赖。
 
 ### 常用命令
 ```powershell
@@ -263,7 +263,7 @@ Start-Process $wv -ArgumentList 'login','--username','<user>','--remember','--da
 - [ ] 根目录 [`LICENSE`](../LICENSE) 保持 **MITNC-1.1** 原文与正确版权归属（`Copyright (c) 2026 Zhu555o`）。
 - [ ] [`notices/rimarcho-mit.txt`](../notices/rimarcho-mit.txt) 完整保留原 RimArcho MIT 声明（`Copyright (c) 2026 Touman Lin`）。
 - [ ] `SteamKit2` 保持未修改 NuGet 引用，[`notices/lgpl-2.1.txt`](../notices/lgpl-2.1.txt)、[`notices/steamkit.txt`](../notices/steamkit.txt)、[`notices/sources.txt`](../notices/sources.txt) 与 README 中的 LGPL 2.1 重链接说明随版本同步。
-- [ ] [`notices/sources.txt`](../notices/sources.txt) 保留 Unicode 大小写折叠数据来源与 Unicode License v3，以及 `.NET MAUI`（`Microsoft.Maui.Controls`）与 `Xamarin.AndroidX.DocumentFile 1.1.0.4` / `AndroidX DocumentFile` 上游许可归属。
+- [ ] [`notices/sources.txt`](../notices/sources.txt) 保留 Unicode 大小写折叠数据来源与 Unicode License v3，以及 `.NET MAUI`（`Microsoft.Maui.Controls`）上游许可归属。
 - [ ] 新打包的 `WorkshopVault.exe --licenses`、`WorkshopVault.Cli --licenses`、桌面设置页「许可证」标签及移动端 `WorkshopVault.Mobile.Core`（`LicenseTextProvider` / 设置页「许可证」）均完整输出上述全部声明。
 
 ---

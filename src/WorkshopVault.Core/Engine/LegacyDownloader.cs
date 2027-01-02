@@ -792,7 +792,11 @@ public static class LegacyDownloader
             if (lastWriteTimeUtc is { } ts && ts > DateTimeOffset.UnixEpoch)
                 FileMaterializer.TrySetFileLastWriteTimeUtc(stream.SafeFileHandle, ts);
             if (OperatingSystem.IsWindows()) Windows.Rename(stream.SafeFileHandle, Full(destination));
-            else if (Unix.RenameAt(Parent, stage, Parent, destination) != 0) throw NativeError();
+            else
+            {
+                if (Unix.RenameAt(Parent, stage, Parent, destination) != 0) throw NativeError();
+                Unix.Unlock(stream.SafeFileHandle);
+            }
         }
     }
 
@@ -906,6 +910,14 @@ public static class LegacyDownloader
             handle.Dispose();
             if (error == (Mac ? 35 : 11)) throw new IOException("Legacy file is busy.", SharingViolation);
             throw new IOException($"Cannot lock legacy file (errno {error}).");
+        }
+
+        public static void Unlock(SafeFileHandle handle)
+        {
+            // LOCK_UN = 8 on Linux, macOS, and Android. Explicitly unlocking the shared kernel
+            // open-file description immediately prevents a concurrent fork() in another thread
+            // from keeping LOCK_EX held past close(fd) until the child calls execve().
+            _ = Flock(handle, 8);
         }
 
         // A descriptor-relative rename still names its source. Detect a moved/replaced

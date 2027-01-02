@@ -35,9 +35,6 @@ https://github.com/dotnet/wpf
 https://github.com/dotnet/winforms
 .NET MAUI and Microsoft.Maui.Controls (Android mobile builds only, MIT, see notices/dotnet.txt)
 https://github.com/dotnet/maui
-Xamarin.AndroidX.DocumentFile 1.1.0.4 (.NET Android bindings, MIT) and AndroidX DocumentFile (Apache 2.0, see notices/apache-2.0.txt)
-https://github.com/dotnet/android-libraries
-https://android.googlesource.com/platform/frameworks/support/+/androidx-main/documentfile
 
 Unicode character case folding data (Unicode License v3)
 https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt

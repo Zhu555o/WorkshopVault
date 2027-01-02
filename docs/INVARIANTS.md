@@ -45,7 +45,7 @@
 3. **目录归属、锁机制与路径安全**：
    - 逐级拒绝符号链接与重解析点（macOS 仅规范化指向 `/private` 的 `/var`、`/tmp`、`/etc` 系统别名）。
    - Windows 从卷根到目标目录逐级以 `FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES`（`0x81`）、`FileShare.ReadWrite` 和 `OpenReparsePoint | BackupSemantics` 打开并保持目录句柄，阻止建锁/暂存前改名，发布时按文件句柄重命名。
-   - Unix 逐段 `openat` + `O_NOFOLLOW` 和协作式 `flock`，在 `renameat` 前经 Linux `/proc/self/fd` 或 macOS `F_GETPATH` 复核路径绑定，不依赖 libc `struct stat` 布局（要求输出目录受可信用户控制）。
+   - Unix 逐段 `openat` + `O_NOFOLLOW` 和协作式 `flock`，在 `renameat` 前经 Linux `/proc/self/fd` 或 macOS `F_GETPATH` 复核路径绑定，不依赖 libc `struct stat` 布局（要求输出目录受可信用户控制）；`Publish` 在 `renameat` 成功后立即调用 `flock(LOCK_UN)` 解锁共享内核打开文件描述，防止并发 `fork()` 子进程在 `execve()` 前短暂继承持有 `LOCK_EX` 导致发布后立即可读失败。
    - 非续传独占新建随机 `.wv-legacy-<id>-<guid>.tmp`，不获取共享锁或改动已有断点；续传持有常驻空文件 `.partial.lock`（共享冲突最多重试 100 次，Windows 拒绝访问最多 3 次，间隔 50 ms，支持取消）。
 4. **保留内部文件名保护与 UTF-8 255 字节控制名有界化**：
    - `OutputNaming.IsReservedInternalFileName` 经 `UnicodeCaseFolding.FoldForReservedNameComparison` 仅对比较键执行 NFKD、剔除 Apple HFS+ `UCStringCompareData.h`/`FastUnicodeCompare` 可忽略码位（`U+200C..200F`、`U+202A..202E`、`U+206A..206F`、`U+FEFF`）、C0/C1 控制字符、Unicode 17.0 `Default_Ignorable_Code_Point` 及 `Format`/`Control` 类别、Unicode 17.0 C+F 完整折叠与 NFC；拦截 `.workshopvault-meta.json`、`.wv-` 前缀以及剔除后为空/`.`/`..` 的名称并改用 `item-{publishedFileId}.bin`，同时保留普通文件名原拼写。
@@ -122,7 +122,7 @@
    - `AndroidManifest.xml` 强制 `android:allowBackup="false"`、`android:fullBackupContent="false"`、`android:dataExtractionRules="@xml/data_extraction_rules"` 与 `android:usesCleartextTraffic="false"`，阻断云端/ADB 备份与明文 HTTP 流量。
 3. **Android 11+ Scoped Storage 与 `SafExportService` 流式导出**：
    - 下载与断点续传始终先落盘至应用私有目录（`Context.GetExternalFilesDir(DirectoryDownloads)/WorkshopVault`），无需申请任何外部存储权限，保留 POSIX 增量 Chunk 复用与 SHA-1 校验能力。
-   - 导出至公共共享目录通过系统 SAF（`ACTION_OPEN_DOCUMENT_TREE` + `DocumentFile`）执行；`SafExportService.ExportDirectoryAsync` 使用 80 KiB 缓冲流式复制、逐级拒绝符号链接/重解析点并在打开句柄后复核属性，响应取消令牌；`AndroidSafDocumentTree.OpenWriteFile` 固定向 `DocumentFile.CreateFile("application/octet-stream", name)` 传入通用二进制 MIME，防止 Android `ExternalStorageProvider` 为导出 Mod 文件追加 `.txt` 等额外扩展名。注：应用私有目录保留历史版本的原始修改时间，而经 SAF 导出至共享目录的文件受 Android `DocumentsContract.Document.COLUMN_LAST_MODIFIED` 只读限制使用导出时间。
+   - 导出至公共共享目录通过系统 SAF（`ACTION_OPEN_DOCUMENT_TREE` + Android 内置 `Android.Provider.DocumentsContract`，零外部 AndroidX 依赖）执行；`SafExportService.ExportDirectoryAsync` 使用 80 KiB 缓冲流式复制、逐级拒绝符号链接/重解析点并在打开句柄后复核属性，响应取消令牌；`AndroidSafDocumentTree.OpenWriteFile` 固定向 `DocumentsContract.CreateDocument(resolver, _documentUri, "application/octet-stream", name)` 传入通用二进制 MIME，防止 Android `ExternalStorageProvider` 为导出 Mod 文件追加 `.txt` 等额外扩展名。注：应用私有目录保留历史版本的原始修改时间，而经 SAF 导出至共享目录的文件受 Android `DocumentsContract.Document.COLUMN_LAST_MODIFIED` 只读限制使用导出时间。
 4. **`.NET 10 MAUI` Material Design 3 解决方案与共享边界**：
    - `WorkshopVault.Mobile.Core` 为纯 `net10.0` 类库，链接 `WorkshopVault.App` 的 `Services/{Format,QrAndLicenses,WorkshopBackend}.cs` 与 `Settings/AppSettings.cs` 并嵌入 `LICENSE` 及 `notices/*.txt`，所有移动端 ViewModel、Keystore 契约与 SAF 导出逻辑可在桌面/Linux/macOS 直接通过 `WorkshopVault.Mobile.Tests` 回归验证。
    - `WorkshopVault.Mobile.csproj`（`net10.0-android`、`UseMaui=true`、`UseMaterial3=true`）**仅**收录于 `WorkshopVault.Mobile.sln`，不加入主 `WorkshopVault.sln`，确保未安装 `maui-android` 工作负载的桌面/Linux/macOS 构建与测试零破坏。

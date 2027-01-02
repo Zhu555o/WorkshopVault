@@ -404,19 +404,40 @@ public sealed class PlatformCredentialStoreTests : IDisposable
         var linkOnApfsToHfsInsensitive = Directory.CreateDirectory(Path.Combine(apfsVol, "LinkToHfsInsens")).FullName;
         var linkOnHfsInsensitiveToApfs = Directory.CreateDirectory(Path.Combine(hfsInsensitiveVol, "LinkToApfsFromInsens")).FullName;
 
+        static string NormalizeMacAlias(string path)
+        {
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            foreach (var alias in new[] { "/var", "/tmp", "/etc" })
+            {
+                var priv = "/private" + alias;
+                if (full.Equals(priv, StringComparison.Ordinal)
+                    || full.StartsWith(priv + "/", StringComparison.Ordinal))
+                {
+                    return full["/private".Length..];
+                }
+            }
+            return full;
+        }
+
+        static bool IsUnder(string candidate, string volumeRoot)
+        {
+            var full = NormalizeMacAlias(candidate);
+            var root = NormalizeMacAlias(volumeRoot);
+            return full.Equals(root, StringComparison.Ordinal)
+                || full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+        }
+
         (long Value, int Error) CaseProbe(string dir)
         {
-            var full = Path.GetFullPath(dir);
-            if (full.StartsWith(hfsSensitiveVol, StringComparison.Ordinal)) return (1, 0);
-            if (full.StartsWith(hfsInsensitiveVol, StringComparison.Ordinal)) return (0, 0);
+            if (IsUnder(dir, hfsSensitiveVol)) return (1, 0);
+            if (IsUnder(dir, hfsInsensitiveVol)) return (0, 0);
             return (0, 0);
         }
 
         string? FsProbe(string dir)
         {
-            var full = Path.GetFullPath(dir);
-            if (full.StartsWith(hfsSensitiveVol, StringComparison.Ordinal)) return "hfs";
-            if (full.StartsWith(hfsInsensitiveVol, StringComparison.Ordinal)) return "hfs";
+            if (IsUnder(dir, hfsSensitiveVol)) return "hfs";
+            if (IsUnder(dir, hfsInsensitiveVol)) return "hfs";
             return "apfs";
         }
 
